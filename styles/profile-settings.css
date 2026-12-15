@@ -13,7 +13,9 @@
     display: flex;
     gap: 0.5rem;
     overflow-x: auto;
+    padding-top: 0.5rem;
     padding-bottom: 0.25rem;
+    margin-top: 0.25rem;
     margin-bottom: 0.25rem;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
@@ -276,23 +278,65 @@
   text-transform: capitalize;
 }
 
-.profile-avatar-btn {
+.profile-avatar-trigger {
+  position: relative;
   display: inline-flex;
+  min-height: 44px;
+  min-width: 44px;
+  flex-shrink: 0;
   cursor: pointer;
-  align-items: center;
-  justify-content: center;
-  border-radius: 12px;
-  border: 1px solid var(--app-border-strong);
-  background: var(--app-surface);
-  padding: 0.55rem 1rem;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--app-text);
-  transition: background 0.15s ease;
+  border-radius: 9999px;
+  outline: none;
+  transition: box-shadow 0.15s ease;
 }
 
-.profile-avatar-btn:hover {
-  background: var(--app-surface-hover);
+.profile-avatar-trigger:focus-within {
+  box-shadow: 0 0 0 3px rgba(var(--app-accent-rgb), 0.35);
+}
+
+.profile-avatar-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+.profile-avatar-trigger:hover .profile-avatar-overlay,
+.profile-avatar-trigger:focus-within .profile-avatar-overlay {
+  opacity: 1;
+}
+
+.profile-avatar-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  z-index: 1;
+  display: flex;
+  height: 1.5rem;
+  width: 1.5rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  border: 2px solid var(--app-surface-muted);
+  background: rgb(var(--app-accent-rgb));
+  color: #fff;
+  pointer-events: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: opacity 0.15s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .profile-avatar-trigger:hover .profile-avatar-badge,
+  .profile-avatar-trigger:focus-within .profile-avatar-badge {
+    opacity: 0;
+  }
 }
 
 .profile-save-status {

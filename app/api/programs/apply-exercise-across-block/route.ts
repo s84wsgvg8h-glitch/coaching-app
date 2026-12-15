@@ -73,7 +73,7 @@ export async function POST(request: NextRequest) {
   }
 
   if (!exercise?.program_day_id) {
-    return NextResponse.json({ updated: 0 });
+    return NextResponse.json({ updated: 0, exerciseIds: [] as string[] });
   }
 
   const { data: sourceDay, error: sourceDayError } = await admin
@@ -87,7 +87,7 @@ export async function POST(request: NextRequest) {
   }
 
   if (!sourceDay?.program_week_id) {
-    return NextResponse.json({ updated: 0 });
+    return NextResponse.json({ updated: 0, exerciseIds: [] as string[] });
   }
 
   const { data: sourceWeek, error: sourceWeekError } = await admin
@@ -118,7 +118,7 @@ export async function POST(request: NextRequest) {
 
   const weekIds = (weeks || []).map((week) => week.id);
   if (weekIds.length === 0) {
-    return NextResponse.json({ updated: 0 });
+    return NextResponse.json({ updated: 0, exerciseIds: [] as string[] });
   }
 
   const { data: days, error: daysError } = await admin
@@ -133,7 +133,7 @@ export async function POST(request: NextRequest) {
   const dayRows = (days || []) as DaySlot[];
   const dayIds = dayRows.map((day) => day.id);
   if (dayIds.length === 0) {
-    return NextResponse.json({ updated: 0 });
+    return NextResponse.json({ updated: 0, exerciseIds: [] as string[] });
   }
 
   const { data: exercises, error: exercisesError } = await admin
@@ -153,7 +153,7 @@ export async function POST(request: NextRequest) {
   });
 
   if (ids.length === 0) {
-    return NextResponse.json({ updated: 0 });
+    return NextResponse.json({ updated: 0, exerciseIds: [] as string[] });
   }
 
   const { error: updateError } = await admin
@@ -165,5 +165,5 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: updateError.message }, { status: 500 });
   }
 
-  return NextResponse.json({ updated: ids.length });
+  return NextResponse.json({ updated: ids.length, exerciseIds: ids });
 }

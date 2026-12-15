@@ -431,13 +431,13 @@ export const APP_KNOWLEDGE: KnowledgeChunk[] = [
     title: "Wedstrijdkalender",
     category: "Navigatie",
     content:
-      "**Probleem**\n\nMeetdatums moeten zichtbaar zijn voor macrocyclus-planning en profielkoppeling.\n\n**Technische aanpassing**\n\nDe pagina /wedstrijd-kalender toont en beheert wedstrijden met start- en einddatum. Atleten kunnen opkomende wedstrijden selecteren op hun profiel zodat de coach weet wanneer meetprep moet pieken.\n\nGebruik de kalender om macrocyclus-planning rond competities te structureren.\n\n**Programmeren**\n\nNeem deze functie op in je vaste coach-workflow: bij onboarding, monitoring of programma-aanpassingen.\n\n**Aandachtspunt**\n\nAlleen coaches hebben toegang tot beheerfuncties en chatopdrachten.\n\nAtleten zien een beperkter overzicht van hun eigen programma, logs en check-ins.",
+      "**Probleem**\n\nMeetdatums moeten zichtbaar zijn voor macrocyclus-planning en profielkoppeling.\n\n**Technische aanpassing**\n\nDe pagina /vereniging (tab Wedstrijdkalender) toont en beheert wedstrijden met start- en einddatum. Atleten kunnen opkomende wedstrijden selecteren op hun profiel zodat de coach weet wanneer meetprep moet pieken.\n\nGebruik de kalender om macrocyclus-planning rond competities te structureren.\n\n**Programmeren**\n\nNeem deze functie op in je vaste coach-workflow: bij onboarding, monitoring of programma-aanpassingen.\n\n**Aandachtspunt**\n\nAlleen coaches hebben toegang tot beheerfuncties en chatopdrachten.\n\nAtleten zien een beperkter overzicht van hun eigen programma, logs en check-ins.",
     keywords: [
       "Wedstrijd",
       "Kalender",
       "Competitie",
       "Nk",
-      "/wedstrijd-kalender",
+      "/vereniging",
       "Meetprep",
       "Macrocyclus",
       "fatigue",

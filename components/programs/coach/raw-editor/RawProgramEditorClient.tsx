@@ -87,17 +87,17 @@ export type RawProgramEditorProps = {
       | "superset_group"
       | "rest_seconds",
     value: string,
-  ) => void | Promise<void>;
+  ) => boolean | Promise<boolean>;
   saveExerciseFields: (
     exerciseId: string,
     updates: Partial<
       Pick<ProgramExercise, "name" | "sets" | "reps" | "load" | "rpe" | "notes">
     >,
-  ) => void | Promise<void>;
+  ) => boolean | Promise<boolean>;
   saveExercisePriority: (
     exerciseId: string,
     priority: string,
-  ) => void | Promise<void>;
+  ) => boolean | Promise<boolean | void>;
   deleteExercise: (exerciseId: string) => void | Promise<void>;
   duplicateDay: (day: ProgramDay) => void | Promise<void>;
   insertExerciseFromRaw: (
@@ -740,11 +740,23 @@ const RawProgramEditor = forwardRef<RawProgramEditorHandle, RawProgramEditorProp
         const key = getCellStorageKey(ref, exercise);
         setLocalCellValue(key, value);
 
-        await applyCellValue(ref.dayId, exercise, ref.colKey, value);
-        clearCommittedCellOverrides(
-          ref,
-          getExerciseAt(ref.dayId, ref.rowIndex),
-        );
+        try {
+          await applyCellValue(ref.dayId, exercise, ref.colKey, value);
+          clearCommittedCellOverrides(
+            ref,
+            getExerciseAt(ref.dayId, ref.rowIndex),
+          );
+        } catch (error) {
+          if (options?.recordUndo !== false) {
+            undoStackRef.current.pop();
+          }
+          if (previousValue) {
+            setLocalCellValue(key, previousValue);
+          } else {
+            clearLocalCellValue(key);
+          }
+          throw error;
+        }
       })(),
     );
 
@@ -1209,26 +1221,32 @@ const RawProgramEditor = forwardRef<RawProgramEditorHandle, RawProgramEditorProp
       editorEl.removeEventListener("wheel", onWheel, { capture: true });
   }, [days.length]);
 
-  const saveIntensity = (
+  const saveIntensity = async (
     dayId: string,
     exercise: ProgramExercise,
     value: string,
   ) => {
     const updates = applyIntensityInput(exercise, value);
-    void saveExerciseFields(exercise.id, updates);
     updateExerciseLocal(dayId, exercise.id, "rpe", updates.rpe || "");
     updateExerciseLocal(dayId, exercise.id, "load", updates.load || "");
+    const saved = await saveExerciseFields(exercise.id, updates);
+    if (!saved) {
+      throw new Error("Intensiteit opslaan mislukt");
+    }
   };
 
-  const saveLoadKg = (
+  const saveLoadKg = async (
     dayId: string,
     exercise: ProgramExercise,
     value: string,
   ) => {
     const updates = applyLoadKgInput(exercise, value);
-    void saveExerciseFields(exercise.id, updates);
     updateExerciseLocal(dayId, exercise.id, "rpe", updates.rpe || "");
     updateExerciseLocal(dayId, exercise.id, "load", updates.load || "");
+    const saved = await saveExerciseFields(exercise.id, updates);
+    if (!saved) {
+      throw new Error("Load opslaan mislukt");
+    }
   };
 
   const buildEmptyRowSeed = (
@@ -1313,31 +1331,39 @@ const RawProgramEditor = forwardRef<RawProgramEditorHandle, RawProgramEditorProp
       return;
     }
 
+    let saved = true;
+
     if (colKey === "name") {
       updateExerciseLocal(dayId, exercise.id, "name", value);
-      await saveExerciseField(exercise.id, "name", value);
+      saved = await saveExerciseField(exercise.id, "name", value);
     } else if (colKey === "sets") {
       updateExerciseLocal(dayId, exercise.id, "sets", value);
-      await saveExerciseField(exercise.id, "sets", value);
+      saved = await saveExerciseField(exercise.id, "sets", value);
     } else if (colKey === "reps") {
       updateExerciseLocal(dayId, exercise.id, "reps", value);
-      await saveExerciseField(exercise.id, "reps", value);
+      saved = await saveExerciseField(exercise.id, "reps", value);
     } else if (colKey === "notes") {
       updateExerciseLocal(dayId, exercise.id, "notes", value);
-      await saveExerciseField(exercise.id, "notes", value);
+      saved = await saveExerciseField(exercise.id, "notes", value);
     } else if (colKey === "priority") {
       updateExerciseLocal(dayId, exercise.id, "priority", value.toLowerCase());
-      await saveExercisePriority(exercise.id, value.toLowerCase());
+      saved = Boolean(
+        await saveExercisePriority(exercise.id, value.toLowerCase()),
+      );
     } else if (colKey === "intensity") {
       const updates = applyIntensityInput(exercise, value);
       updateExerciseLocal(dayId, exercise.id, "rpe", updates.rpe || "");
       updateExerciseLocal(dayId, exercise.id, "load", updates.load || "");
-      await saveExerciseFields(exercise.id, updates);
+      saved = await saveExerciseFields(exercise.id, updates);
     } else if (colKey === "load") {
       const updates = applyLoadKgInput(exercise, value);
       updateExerciseLocal(dayId, exercise.id, "rpe", updates.rpe || "");
       updateExerciseLocal(dayId, exercise.id, "load", updates.load || "");
-      await saveExerciseFields(exercise.id, updates);
+      saved = await saveExerciseFields(exercise.id, updates);
+    }
+
+    if (!saved) {
+      throw new Error("Cel opslaan mislukt");
     }
   };
 

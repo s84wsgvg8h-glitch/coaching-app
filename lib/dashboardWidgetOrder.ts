@@ -94,13 +94,8 @@ export const COACH_WIDGET_CATALOG = {
   },
   quicklinks: {
     label: "Snelkoppelingen",
-    description: "Programs, data, leaderboard",
+    description: "Programs, data en meer",
     icon: "⚡",
-  },
-  leaderboard: {
-    label: "Leaderboard",
-    description: "Rankings en prestaties",
-    icon: "🏆",
   },
   bwTrends: {
     label: "Lichaamsgewicht",

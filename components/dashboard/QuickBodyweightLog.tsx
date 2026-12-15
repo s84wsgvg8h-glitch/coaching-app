@@ -82,7 +82,7 @@ export default function QuickBodyweightLog({
   if (variant === "athlete" && surface === "mobile") {
     return (
       <div className="athlete-dashboard-card athlete-dashboard-card--bw athlete-dashboard-stat-card athlete-dashboard-stat-card--bw-centered">
-        <p className="athlete-dashboard-fill-card-title">Snelle BW-log</p>
+        <p className="athlete-dashboard-fill-card-title">BW log</p>
         <div className="athlete-dashboard-bw-row">
           <div className="athlete-dashboard-bw-input-shell athlete-dashboard-bw-input-shell--mobile-narrow min-w-0">
             <input
@@ -123,7 +123,7 @@ export default function QuickBodyweightLog({
       <div className="athlete-dashboard-card athlete-dashboard-card--bw">
         <p className="athlete-dashboard-eyebrow athlete-dashboard-eyebrow--with-icon">
           <Scale className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          Snelle BW-log
+          BW log
         </p>
         <p className="athlete-dashboard-card-desc mt-1 hidden text-[13px] text-app-muted lg:block">
           Log bodyweight los van je programmadag.
@@ -173,7 +173,7 @@ export default function QuickBodyweightLog({
           : "ui-panel"
       }
     >
-      <p className="text-sm font-bold text-app-text">Snelle BW-log</p>
+      <p className="text-sm font-bold text-app-text">BW log</p>
       <p className="mt-1 text-xs text-app-muted">
         Log bodyweight los van je programmadag.
       </p>

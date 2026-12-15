@@ -1,6 +1,6 @@
 import {
   setRowKey,
-  upsertAthleteSetRow,
+  upsertOrDeleteAthleteSetRow,
   type AthleteSetUpsertRow,
 } from "@/lib/athleteSetPersistence";
 import { isOfflineEnvironment, isRetryableSyncError } from "@/lib/offlineNetwork";
@@ -108,7 +108,7 @@ export async function flushOfflineSetQueue(): Promise<FlushOfflineSetQueueResult
       continue;
     }
 
-    const { error } = await upsertAthleteSetRow(row);
+    const { error } = await upsertOrDeleteAthleteSetRow(row);
 
     if (!error) {
       dequeueOfflineSet(row);
@@ -143,7 +143,7 @@ export async function persistAthleteSetRow(row: AthleteSetUpsertRow) {
     return { error: null, queued: true as const };
   }
 
-  const { error } = await upsertAthleteSetRow(row);
+  const { error } = await upsertOrDeleteAthleteSetRow(row);
 
   if (error) {
     if (isRetryableSyncError(error)) {

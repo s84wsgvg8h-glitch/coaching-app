@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Pencil } from "lucide-react";
 import { normalizeExerciseFormat } from "@/lib/exerciseFormat";
 import {
@@ -22,6 +22,10 @@ import type {
   ProgramDay,
   ProgramExercise,
 } from "@/lib/programWeek/types";
+import {
+  getAthleteSetInputDisplayValue,
+  shouldSkipAthleteGhostBlurSave,
+} from "@/lib/athleteFillPanelGhost";
 import { formatProgramDayTitle } from "@/lib/programWeek/weekdayFromTitle";
 
 type AthleteExerciseFillPanelProps = {
@@ -57,8 +61,11 @@ type AthleteExerciseFillPanelProps = {
     field: "reps" | "weight" | "rpe",
     value: string,
   ) => void;
+  isGhostField?: (
+    setNumber: number,
+    field: "reps" | "weight" | "rpe",
+  ) => boolean;
   onSetKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => void;
-  onCopySetDown: (row: AthleteExerciseSet) => void;
   onDeleteSetVideo: (setNumber: number) => void;
   getSetVideo: (setNumber: number) => AthleteExerciseVideo | undefined;
   getSetVideoKey: (setNumber: number) => string;
@@ -75,6 +82,26 @@ type AthleteExerciseFillPanelProps = {
   choosingVariation?: boolean;
   onChooseVariation?: (variationName: string) => Promise<void>;
 };
+
+function athleteSetInputKey(
+  setNumber: number,
+  field: "reps" | "weight" | "rpe",
+) {
+  return `${setNumber}:${field}`;
+}
+
+function placeNumericInputCaretAtEnd(input: HTMLInputElement) {
+  const place = () => {
+    const len = input.value.length;
+    try {
+      input.setSelectionRange(len, len);
+    } catch {
+      // Some input types do not support selection.
+    }
+  };
+  place();
+  requestAnimationFrame(place);
+}
 
 function scrollFillPanelFieldIntoView(
   target: HTMLElement,
@@ -136,8 +163,8 @@ export default function AthleteExerciseFillPanel({
   onOpenVideoRecorder,
   onUpdateSet,
   onSaveSet,
+  isGhostField,
   onSetKeyDown,
-  onCopySetDown,
   onDeleteSetVideo,
   getSetVideo,
   getSetVideoKey,
@@ -155,6 +182,7 @@ export default function AthleteExerciseFillPanel({
   const dismissHandleRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const previousWeekRef = useRef<HTMLDivElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const variationInputRef = useRef<HTMLInputElement>(null);
   const [editingTitle, setEditingTitle] = useState(false);
@@ -163,6 +191,11 @@ export default function AthleteExerciseFillPanel({
   const [variationDraft, setVariationDraft] = useState(
     hasAthleteChosenVariation(exercise) ? exercise.name?.trim() || "" : "",
   );
+  const [ghostDisplayCleared, setGhostDisplayCleared] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const bodyScrollTopRef = useRef(0);
+  const suppressFieldScrollSyncRef = useRef(0);
 
   useEffect(() => {
     setTitleDraft(exerciseTitle);
@@ -229,11 +262,90 @@ export default function AthleteExerciseFillPanel({
     }
   }, [exercise, onChooseVariation, variationDraft]);
 
-  const handleFieldFocus = useCallback((target: HTMLElement) => {
+  const scrollPanelFieldIntoView = useCallback((target: HTMLElement) => {
     const body = bodyRef.current;
-    if (!body) return;
-    scrollFillPanelFieldIntoView(target, body);
+    if (body) {
+      scrollFillPanelFieldIntoView(target, body);
+    }
   }, []);
+
+  const handleFieldFocus = useCallback(
+    (
+      target: HTMLInputElement,
+      setNumber: number,
+      field: "reps" | "weight" | "rpe",
+      isGhost: boolean,
+    ) => {
+      if (isGhost) {
+        setGhostDisplayCleared((current) => {
+          const key = athleteSetInputKey(setNumber, field);
+          if (current.has(key)) return current;
+          const next = new Set(current);
+          next.add(key);
+          return next;
+        });
+        scrollPanelFieldIntoView(target);
+        return;
+      }
+
+      scrollPanelFieldIntoView(target);
+      if (target.dataset.athleteSetInput === "true") {
+        placeNumericInputCaretAtEnd(target);
+      }
+    },
+    [scrollPanelFieldIntoView],
+  );
+
+  const handleSetFieldBlur = useCallback(
+    (
+      event: React.FocusEvent<HTMLInputElement>,
+      setNumber: number,
+      field: "reps" | "weight" | "rpe",
+      isGhost: boolean,
+    ) => {
+      const key = athleteSetInputKey(setNumber, field);
+      const value = event.target.value;
+      const hadClearedGhostDisplay = ghostDisplayCleared.has(key);
+
+      if (hadClearedGhostDisplay) {
+        setGhostDisplayCleared((current) => {
+          if (!current.has(key)) return current;
+          const next = new Set(current);
+          next.delete(key);
+          return next;
+        });
+        if (
+          shouldSkipAthleteGhostBlurSave({
+            hadClearedGhostDisplay,
+            value,
+            isGhost,
+          })
+        ) {
+          return;
+        }
+      }
+
+      onSaveSet(setNumber, field, value);
+    },
+    [ghostDisplayCleared, onSaveSet],
+  );
+
+  const getSetFieldDisplayValue = useCallback(
+    (
+      setNumber: number,
+      field: "reps" | "weight" | "rpe",
+      rawValue: string | null | undefined,
+      isGhost: boolean,
+    ) => {
+      const key = athleteSetInputKey(setNumber, field);
+      return getAthleteSetInputDisplayValue(
+        rawValue,
+        isGhost,
+        ghostDisplayCleared.has(key),
+      );
+    },
+    [ghostDisplayCleared],
+  );
 
   function handleNumericSetUpdate(
     setNumber: number,
@@ -241,6 +353,13 @@ export default function AthleteExerciseFillPanel({
     raw: string,
   ) {
     const filtered = raw.replace(/[^0-9.,]/g, "");
+    const key = athleteSetInputKey(setNumber, field);
+    setGhostDisplayCleared((current) => {
+      if (!current.has(key)) return current;
+      const next = new Set(current);
+      next.delete(key);
+      return next;
+    });
     onUpdateSet(setNumber, field, filtered);
   }
 
@@ -267,7 +386,7 @@ export default function AthleteExerciseFillPanel({
       if (!target || !(target instanceof Element)) return false;
       if (
         target.closest(
-          "input, textarea, button, a, video, .athlete-set-copy-btn, .athlete-set-video-btn, .athlete-exercise-panel-rename",
+          "input, textarea, button, a, video, .athlete-set-video-btn, .athlete-exercise-panel-rename",
         )
       ) {
         return false;
@@ -329,6 +448,11 @@ export default function AthleteExerciseFillPanel({
   }, [onClose]);
 
   useEffect(() => {
+    if (!previousWeekOpen || loadingPreviousWeek) return;
+    previousWeekRef.current?.scrollIntoView({ block: "nearest" });
+  }, [previousWeekOpen, loadingPreviousWeek, previousWeekData, previousWeekMessage]);
+
+  useEffect(() => {
     const body = bodyRef.current;
     if (!body) return;
 
@@ -354,17 +478,58 @@ export default function AthleteExerciseFillPanel({
       scrollFillPanelFieldIntoView(target, scrollContainer);
     }
 
+    function onResize() {
+      if (Date.now() < suppressFieldScrollSyncRef.current) return;
+      syncFocusedField();
+    }
+
     body.addEventListener("focusin", onFocusIn);
 
-    window.visualViewport?.addEventListener("resize", syncFocusedField);
-    window.visualViewport?.addEventListener("scroll", syncFocusedField);
+    const bodyScrollEl = body;
+    function trackBodyScroll() {
+      bodyScrollTopRef.current = bodyScrollEl.scrollTop;
+    }
+    trackBodyScroll();
+    bodyScrollEl.addEventListener("scroll", trackBodyScroll, { passive: true });
+
+    window.visualViewport?.addEventListener("resize", onResize);
 
     return () => {
       body.removeEventListener("focusin", onFocusIn);
-      window.visualViewport?.removeEventListener("resize", syncFocusedField);
-      window.visualViewport?.removeEventListener("scroll", syncFocusedField);
+      bodyScrollEl.removeEventListener("scroll", trackBodyScroll);
+      window.visualViewport?.removeEventListener("resize", onResize);
     };
   }, []);
+
+  useEffect(() => {
+    setGhostDisplayCleared(new Set());
+  }, [exercise.id]);
+
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body) return;
+
+    const active = document.activeElement;
+    const isActiveSetInput =
+      active instanceof HTMLInputElement &&
+      active.dataset.athleteSetInput === "true" &&
+      body.contains(active);
+
+    if (!isActiveSetInput) return;
+
+    const lockedTop = bodyScrollTopRef.current;
+    suppressFieldScrollSyncRef.current = Date.now() + 300;
+
+    const restoreScroll = () => {
+      body.scrollTop = lockedTop;
+    };
+
+    restoreScroll();
+    requestAnimationFrame(() => {
+      restoreScroll();
+      requestAnimationFrame(restoreScroll);
+    });
+  }, [setRows]);
 
   return (
     <div
@@ -485,7 +650,7 @@ export default function AthleteExerciseFillPanel({
                   type="text"
                   value={variationDraft}
                   onChange={(event) => setVariationDraft(event.target.value)}
-                  onFocus={(event) => handleFieldFocus(event.currentTarget)}
+                  onFocus={(event) => scrollPanelFieldIntoView(event.currentTarget)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") {
                       event.preventDefault();
@@ -578,7 +743,7 @@ export default function AthleteExerciseFillPanel({
               value={exerciseNote}
               onChange={(event) => onExerciseNoteChange(event.target.value)}
               onBlur={(event) => onExerciseNoteBlur(event.target.value)}
-              onFocus={(event) => handleFieldFocus(event.currentTarget)}
+              onFocus={(event) => scrollPanelFieldIntoView(event.currentTarget)}
               placeholder="Schrijf hier je note bij deze oefening..."
               className="athlete-exercise-panel-notes-input mb-4"
               readOnly={readOnly}
@@ -586,7 +751,10 @@ export default function AthleteExerciseFillPanel({
           ) : null}
 
           {previousWeekOpen ? (
-            <div className="athlete-exercise-panel-previous-week mb-4">
+            <div
+              className="athlete-exercise-panel-previous-week mb-4"
+              ref={previousWeekRef}
+            >
               <div className="mb-3 flex items-start justify-between gap-3">
                 <div>
                   <p className="text-[10px] font-bold uppercase tracking-wide text-app-muted">
@@ -675,13 +843,24 @@ export default function AthleteExerciseFillPanel({
                     RPE
                   </Link>
                 </p>
-                <p className="text-center">↓</p>
               </div>
 
-              {setRows.map((row) => {
+              {setRows.map((row, rowIndex) => {
                 const video = getSetVideo(row.set_number);
                 const videoKey = getSetVideoKey(row.set_number);
                 const isUploading = uploadingVideoSetKey === videoKey;
+                const repsIsGhost = Boolean(isGhostField?.(row.set_number, "reps"));
+                const weightIsGhost = Boolean(
+                  isGhostField?.(row.set_number, "weight"),
+                );
+                const rpeIsGhost = Boolean(isGhostField?.(row.set_number, "rpe"));
+                // Only the top row shows recessed field hints; later sets stay blank.
+                const showPlaceholders = rowIndex === 0;
+                const repsPlaceholder = showPlaceholders
+                  ? normalizeExerciseFormat(exercise.exercise_format) === "amrap"
+                    ? "AMRAP"
+                    : "reps"
+                  : undefined;
 
                 return (
                   <div key={`${exercise.id}-${row.set_number}`} className="athlete-set-row">
@@ -700,7 +879,7 @@ export default function AthleteExerciseFillPanel({
                         </button>
                       </div>
 
-                      <div className="text-sm font-bold text-app-text">
+                      <div className="athlete-set-row-label text-sm font-bold text-app-text">
                         Set {row.set_number}
                       </div>
 
@@ -708,24 +887,29 @@ export default function AthleteExerciseFillPanel({
                         data-athlete-set-input="true"
                         data-athlete-field="reps"
                         data-set-number={row.set_number}
-                        value={row.reps || ""}
+                        value={getSetFieldDisplayValue(
+                          row.set_number,
+                          "reps",
+                          row.reps,
+                          repsIsGhost,
+                        )}
                         onChange={(event) =>
                           handleNumericSetUpdate(row.set_number, "reps", event.target.value)
                         }
                         onBlur={(event) =>
-                          onSaveSet(row.set_number, "reps", event.target.value)
+                          handleSetFieldBlur(event, row.set_number, "reps", repsIsGhost)
                         }
-                        onFocus={(event) => handleFieldFocus(event.currentTarget)}
+                        onFocus={(event) =>
+                          handleFieldFocus(event.currentTarget, row.set_number, "reps", repsIsGhost)
+                        }
                         onKeyDown={onSetKeyDown}
-                        placeholder={
-                          normalizeExerciseFormat(exercise.exercise_format) === "amrap"
-                            ? "AMRAP"
-                            : "8"
-                        }
+                        placeholder={repsPlaceholder}
                         inputMode="numeric"
                         readOnly={readOnly}
                         className={withOverdueInputClass(
-                          `athlete-set-input ${ATHLETE_PLACEHOLDER_INPUT_CLASS}`,
+                          `athlete-set-input ${ATHLETE_PLACEHOLDER_INPUT_CLASS}${
+                            repsIsGhost ? " is-ghost" : ""
+                          }`,
                           dayIsPast && isEmptySetField(row.reps),
                         )}
                       />
@@ -734,20 +918,34 @@ export default function AthleteExerciseFillPanel({
                         data-athlete-set-input="true"
                         data-athlete-field="weight"
                         data-set-number={row.set_number}
-                        value={row.weight || ""}
+                        value={getSetFieldDisplayValue(
+                          row.set_number,
+                          "weight",
+                          row.weight,
+                          weightIsGhost,
+                        )}
                         onChange={(event) =>
                           handleNumericSetUpdate(row.set_number, "weight", event.target.value)
                         }
                         onBlur={(event) =>
-                          onSaveSet(row.set_number, "weight", event.target.value)
+                          handleSetFieldBlur(event, row.set_number, "weight", weightIsGhost)
                         }
-                        onFocus={(event) => handleFieldFocus(event.currentTarget)}
+                        onFocus={(event) =>
+                          handleFieldFocus(
+                            event.currentTarget,
+                            row.set_number,
+                            "weight",
+                            weightIsGhost,
+                          )
+                        }
                         onKeyDown={onSetKeyDown}
-                        placeholder="100"
+                        placeholder={showPlaceholders ? "kg" : undefined}
                         inputMode="decimal"
                         readOnly={readOnly}
                         className={withOverdueInputClass(
-                          `athlete-set-input ${ATHLETE_PLACEHOLDER_INPUT_CLASS}`,
+                          `athlete-set-input ${ATHLETE_PLACEHOLDER_INPUT_CLASS}${
+                            weightIsGhost ? " is-ghost" : ""
+                          }`,
                           dayIsPast && isEmptySetField(row.weight),
                         )}
                       />
@@ -756,35 +954,32 @@ export default function AthleteExerciseFillPanel({
                         data-athlete-set-input="true"
                         data-athlete-field="rpe"
                         data-set-number={row.set_number}
-                        value={row.rpe || ""}
+                        value={getSetFieldDisplayValue(
+                          row.set_number,
+                          "rpe",
+                          row.rpe,
+                          rpeIsGhost,
+                        )}
                         onChange={(event) =>
                           handleNumericSetUpdate(row.set_number, "rpe", event.target.value)
                         }
                         onBlur={(event) =>
-                          onSaveSet(row.set_number, "rpe", event.target.value)
+                          handleSetFieldBlur(event, row.set_number, "rpe", rpeIsGhost)
                         }
-                        onFocus={(event) => handleFieldFocus(event.currentTarget)}
+                        onFocus={(event) =>
+                          handleFieldFocus(event.currentTarget, row.set_number, "rpe", rpeIsGhost)
+                        }
                         onKeyDown={onSetKeyDown}
-                        placeholder="8"
+                        placeholder={showPlaceholders ? "rpe" : undefined}
                         inputMode="decimal"
                         readOnly={readOnly}
                         className={withOverdueInputClass(
-                          `athlete-set-input ${ATHLETE_PLACEHOLDER_INPUT_CLASS}`,
+                          `athlete-set-input ${ATHLETE_PLACEHOLDER_INPUT_CLASS}${
+                            rpeIsGhost ? " is-ghost" : ""
+                          }`,
                           dayIsPast && isEmptySetField(row.rpe),
                         )}
                       />
-
-                      <button
-                        type="button"
-                        onClick={() => onCopySetDown(row)}
-                        disabled={readOnly || row.set_number >= setRows.length}
-                        className={`athlete-set-copy-btn ${
-                          row.set_number >= setRows.length ? "is-disabled" : ""
-                        }`}
-                        title="Kopieer deze set naar de set eronder"
-                      >
-                        ↓
-                      </button>
                     </div>
 
                     {getE1rmLabel(row) ? (

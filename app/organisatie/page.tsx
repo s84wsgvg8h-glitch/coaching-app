@@ -3,9 +3,9 @@
 import "@/styles/organisatie.css";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
+import { useAuth } from "@/components/AuthProvider";
 import OrganisationAthletesPanel from "@/components/coach/OrganisationAthletesPanel";
 import { PageContainer, PageHeader, Panel } from "@/components/ui/design-system";
-import { supabase } from "@/lib/supabaseClient";
 import { isCoachLikeRole } from "@/lib/authRoles";
 import {
   loadCoachOrganisationOverview,
@@ -29,6 +29,7 @@ export default function OrganisatiePage() {
 }
 
 function OrganisatiePageContent() {
+  const { userId: authUserId, role: authRole, loading: authLoading } = useAuth();
   const [loading, setLoading] = useState(true);
   const [rows, setRows] = useState<CoachOrganisationRow[]>([]);
   const [coachId, setCoachId] = useState("");
@@ -44,33 +45,25 @@ function OrganisatiePageContent() {
   }, []);
 
   useEffect(() => {
-    async function init() {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+    if (authLoading) return;
 
-      if (!user) {
+    async function init() {
+      if (!authUserId) {
         window.location.href = "/login";
         return;
       }
 
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", user.id)
-        .maybeSingle();
-
-      if (!isCoachLikeRole(profile?.role)) {
+      if (!isCoachLikeRole(authRole)) {
         window.location.href = "/dashboard";
         return;
       }
 
-      setCoachId(user.id);
-      await loadRows(user.id, profile?.role || "coach");
+      setCoachId(authUserId);
+      await loadRows(authUserId, authRole || "coach");
     }
 
     void init();
-  }, [loadRows]);
+  }, [authLoading, authRole, authUserId, loadRows]);
 
   return (
     <AppShell>

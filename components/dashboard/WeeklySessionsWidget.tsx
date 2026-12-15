@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { SectionHeader } from "@/components/ui/design-system";
@@ -49,11 +48,6 @@ export default function WeeklySessionsWidget({
       <SectionHeader
         title="Sessies deze week"
         description="Geplande afspraken en gelogde trainingen"
-        action={
-          <Link href="/agenda" className="text-[12px] font-medium text-app-accent hover:underline">
-            Agenda
-          </Link>
-        }
       />
 
       {loading ? (

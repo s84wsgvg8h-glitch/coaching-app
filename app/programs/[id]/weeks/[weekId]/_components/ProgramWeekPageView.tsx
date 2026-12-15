@@ -210,8 +210,8 @@ export default function ProgramWeekPageView(props: ProgramWeekPageViewProps) {
     openVideoRecorder,
     updateAthleteSetLocal,
     saveAthleteSetField,
+    isAthleteSetFieldGhost,
     handleAthleteSetArrowNavigation,
-    copyAthleteSetToNextRow,
     deleteAthleteSetVideo,
     getAthleteSetVideo,
     getAthleteSetVideoKey,
@@ -254,6 +254,7 @@ export default function ProgramWeekPageView(props: ProgramWeekPageViewProps) {
     progressionBlocks,
     progressionWeeksByBlock,
     onProgressionSaveCell,
+    onProgressionSaveCells,
     onPullToRefresh,
     coachAthleteOptions,
     currentCoachAthleteId,
@@ -284,8 +285,14 @@ export default function ProgramWeekPageView(props: ProgramWeekPageViewProps) {
       }
     : {};
 
+  // Apply-all should stay available in card, raw, and progression so coach
+  // field edits can fan out. Progression can still edit weeks independently
+  // when the toggle is off.
   const applyAllWeeksEnabled =
-    isCoachView && (editorView === "card" || editorView === "raw");
+    isCoachView &&
+    (editorView === "card" ||
+      editorView === "raw" ||
+      editorView === "progression");
   const applyAllWeeksBlockId = applyAllWeeksEnabled ? blockId : "";
 
   useEffect(() => {
@@ -419,11 +426,8 @@ export default function ProgramWeekPageView(props: ProgramWeekPageViewProps) {
   const isCoachRawView =
     isCoachView && editorView === "raw" && !embeddedInChat;
 
-  const ptrEnabled =
-    !embeddedInChat &&
-    !isCoachRawView &&
-    isAthleteView &&
-    !athleteExercisePanelOpen;
+  // Athletes log sets on this screen. A pull at the top must not reload the week.
+  const ptrEnabled = false;
 
   const { pullDistance, isRefreshing, contentStyle, threshold } =
     useMobilePullToRefresh({
@@ -712,6 +716,7 @@ export default function ProgramWeekPageView(props: ProgramWeekPageViewProps) {
                   availableBlocks={progressionBlocks}
                   weeksByBlock={progressionWeeksByBlock}
                   onSaveCell={onProgressionSaveCell}
+                  onSaveCells={onProgressionSaveCells}
                 />
               ) : null}
 
@@ -789,8 +794,10 @@ export default function ProgramWeekPageView(props: ProgramWeekPageViewProps) {
               onSaveSet={(setNumber, field, value) =>
                 void saveAthleteSetField(exercise, setNumber, field, value)
               }
+              isGhostField={(setNumber, field) =>
+                isAthleteSetFieldGhost(exercise.id, setNumber, field)
+              }
               onSetKeyDown={handleAthleteSetArrowNavigation}
-              onCopySetDown={(row) => copyAthleteSetToNextRow(exercise, row)}
               onDeleteSetVideo={(setNumber) =>
                 deleteAthleteSetVideo(exercise, setNumber)
               }
@@ -864,6 +871,9 @@ export default function ProgramWeekPageView(props: ProgramWeekPageViewProps) {
         trimmingVideo={videoRecorder.trimmingVideo}
         uploadingVideoSetKey={videoRecorder.uploadingVideoSetKey}
         saveRecordedVideo={videoRecorder.saveRecordedVideo}
+        nativeSourceSheetOpen={videoRecorder.nativeSourceSheetOpen}
+        dismissNativeSourceSheet={videoRecorder.dismissNativeSourceSheet}
+        acceptNativeVideoFile={videoRecorder.acceptNativeVideoFile}
       />
       </div>
 

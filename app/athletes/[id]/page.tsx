@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import AppShell from "@/components/AppShell";
+import { useAuth } from "@/components/AuthProvider";
 import CoachAthleteHubPanel from "@/components/coach/CoachAthleteHubPanel";
 import CoachAthleteDashboardTodos from "@/components/coach/CoachAthleteDashboardTodos";
 import CoachAthleteSwitcher from "@/components/coach/CoachAthleteSwitcher";
@@ -26,6 +27,7 @@ function CoachAthleteHubContent() {
   const params = useParams();
   const router = useRouter();
   const athleteId = params.id as string;
+  const { userId: authUserId, role: authRole, loading: authLoading } = useAuth();
   const [loading, setLoading] = useState(true);
   const [athleteName, setAthleteName] = useState("Atleet");
   const [fillScore, setFillScore] = useState<number | null>(null);
@@ -34,34 +36,29 @@ function CoachAthleteHubContent() {
   const [coachId, setCoachId] = useState<string | null>(null);
   useEffect(() => {
     document.title = "Atleet hub";
+  }, []);
 
-    async function init() {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+  useEffect(() => {
+    if (authLoading) return;
+    if (!authUserId) {
+      window.location.href = "/login";
+      return;
+    }
 
-      if (!user) {
-        window.location.href = "/login";
-        return;
-      }
+    if (!isCoachLikeRole(authRole)) {
+      router.replace("/dashboard");
+      return;
+    }
 
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", user.id)
-        .single();
+    let cancelled = false;
 
-      if (!isCoachLikeRole(profile?.role)) {
-        router.replace("/dashboard");
-        return;
-      }
-
-      const ctx = (await loadCoachOrgContext(user.id)) || {
-        coachId: user.id,
-        role: profile?.role || "",
+    async function init(viewerId: string, viewerRole: string) {
+      const ctx = (await loadCoachOrgContext(viewerId)) || {
+        coachId: viewerId,
+        role: viewerRole,
         organizationId: null,
       };
-      ctx.role = profile?.role || "";
+      ctx.role = viewerRole;
 
       let athleteQuery = supabase
         .from("profiles")
@@ -92,11 +89,13 @@ function CoachAthleteHubContent() {
           .select("id, full_name")
           .eq("id", athleteId)
           .eq("role", "atleet")
-          .eq("archived_by_coach_id", user.id)
+          .eq("archived_by_coach_id", viewerId)
           .not("archived_at", "is", null)
           .maybeSingle();
         athlete = archivedAthlete;
       }
+
+      if (cancelled) return;
 
       if (!athlete) {
         router.replace("/athletes");
@@ -106,13 +105,15 @@ function CoachAthleteHubContent() {
       const name = athlete.full_name || "Atleet";
       setAthleteName(name);
       setAthletes(athleteRows || []);
-      setCoachId(user.id);
+      setCoachId(viewerId);
       setLoading(false);
 
       const [score, programEntry] = await Promise.all([
         loadAthleteFillScore(athleteId, name),
-        resolveProgramEntryForAthlete(athleteId, user.id),
+        resolveProgramEntryForAthlete(athleteId, viewerId),
       ]);
+
+      if (cancelled) return;
 
       setFillScore(score);
 
@@ -125,8 +126,11 @@ function CoachAthleteHubContent() {
       }
     }
 
-    void init();
-  }, [athleteId, router]);
+    void init(authUserId, authRole);
+    return () => {
+      cancelled = true;
+    };
+  }, [athleteId, authLoading, authRole, authUserId, router]);
 
   if (loading) {
     return <HubLoading />;

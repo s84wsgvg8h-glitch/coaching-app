@@ -227,7 +227,7 @@ function AthleteAgenda({
       <div className="mb-4 flex items-center justify-between gap-3">
         <h2 className="text-[15px] font-semibold text-app-text">Agenda</h2>
         <Link
-          href="/wedstrijd-kalender"
+          href="/vereniging"
           className="app-focus-ring inline-flex min-h-[44px] items-center text-[13px] font-medium text-app-accent hover:underline"
         >
           Kalender

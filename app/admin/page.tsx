@@ -22,6 +22,7 @@ import AdminUsersTab, { type AdminUser } from "@/components/admin/AdminUsersTab"
 import Toast, { useToast } from "@/components/ui/Toast";
 import { useConfirm } from "@/components/ui/ConfirmProvider";
 import { PageLoading } from "@/components/ui/Skeleton";
+import { useAuth } from "@/components/AuthProvider";
 import { disableDemoMode } from "@/lib/demo/demoMode";
 import { getRealSupabase } from "@/lib/supabaseClient";
 import { loadAuthenticatedProfile } from "@/lib/profileAuth";
@@ -37,6 +38,7 @@ function AdminPageContent() {
   const activeTab: AdminTabId = isAdminTab(tabParam) ? tabParam : "overview";
   const { message: toastMessage, showToast, clearToast } = useToast();
   const confirm = useConfirm();
+  const { userId: authUserId, loading: authLoading } = useAuth();
 
   const [loading, setLoading] = useState(true);
   const [users, setUsers] = useState<AdminUser[]>([]);
@@ -51,19 +53,29 @@ function AdminPageContent() {
     }
 
     setUsers((data || []) as AdminUser[]);
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
     document.title = "Admin · Limitless";
+  }, []);
+
+  useEffect(() => {
+    if (authLoading) return;
 
     async function load() {
       disableDemoMode();
 
+      if (!authUserId) {
+        window.location.href = "/login";
+        return;
+      }
+
+      // Keep real-client verification so demo sessions never unlock admin RPCs.
       const {
         data: { user },
       } = await getRealSupabase().auth.getUser();
 
-      if (!user) {
+      if (!user || user.id !== authUserId) {
         window.location.href = "/login";
         return;
       }
@@ -82,7 +94,7 @@ function AdminPageContent() {
     }
 
     void load();
-  }, [reloadUsers, showToast]);
+  }, [authLoading, authUserId, reloadUsers]);
 
   async function deleteUser(
     userId: string,

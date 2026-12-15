@@ -1,4 +1,13 @@
 import { supabase } from "@/lib/supabaseClient";
+import { isAdminRole, isCoachLikeRole } from "@/lib/authRoles";
+import { loadBlockedUserIds } from "@/lib/chatBlocks";
+import { loadUserChatGroups } from "@/lib/chatGroups";
+import {
+  getSettingsKey,
+  loadAllConversationSettings,
+  type ChatConversationSettings,
+} from "@/lib/chatSettings";
+import { loadUnreadCountsForConversations } from "@/lib/chatUnreadBatch";
 import { upsertDirectReadState } from "@/lib/chatReadState";
 
 export const CHAT_UNREAD_CHANGED_EVENT = "chat-unread-changed";
@@ -9,123 +18,121 @@ export function notifyChatUnreadChanged() {
   }
 }
 
-async function getMutedPeerUserIds(userId: string) {
-  const { data } = await supabase
-    .from("chat_conversation_settings")
-    .select("peer_user_id")
-    .eq("user_id", userId)
-    .eq("muted", true)
-    .not("peer_user_id", "is", null);
+type ConversationSettingsMap = Record<string, ChatConversationSettings>;
 
-  return (data || [])
-    .map((row) => row.peer_user_id)
-    .filter((id): id is string => Boolean(id));
-}
+function buildConversationSettingsMap(
+  loadedSettings: ChatConversationSettings[],
+): ConversationSettingsMap {
+  const settingsMap: ConversationSettingsMap = {};
 
-async function getMutedGroupIds(userId: string) {
-  const { data } = await supabase
-    .from("chat_conversation_settings")
-    .select("group_id")
-    .eq("user_id", userId)
-    .eq("muted", true)
-    .not("group_id", "is", null);
-
-  return new Set(
-    (data || [])
-      .map((row) => row.group_id)
-      .filter((id): id is string => Boolean(id)),
-  );
-}
-
-async function countGroupUnreadMessages(userId: string, groupId: string) {
-  const [{ data: legacyReadState }, { data: modernReadState }, { data: membership }] =
-    await Promise.all([
-      supabase
-        .from("chat_group_read_states")
-        .select("last_read_at")
-        .eq("group_id", groupId)
-        .eq("user_id", userId)
-        .maybeSingle(),
-      supabase
-        .from("chat_read_state")
-        .select("last_read_at")
-        .eq("group_id", groupId)
-        .eq("user_id", userId)
-        .maybeSingle(),
-      supabase
-        .from("chat_group_members")
-        .select("joined_at, created_at")
-        .eq("group_id", groupId)
-        .eq("user_id", userId)
-        .maybeSingle(),
-    ]);
-
-  const lastReadCandidates = [
-    legacyReadState?.last_read_at,
-    modernReadState?.last_read_at,
-    membership?.joined_at,
-    membership?.created_at,
-  ].filter(Boolean) as string[];
-
-  const lastReadAt =
-    lastReadCandidates.length > 0
-      ? lastReadCandidates.reduce((latest, current) =>
-          new Date(current) > new Date(latest) ? current : latest,
-        )
-      : null;
-
-  if (!lastReadAt) {
-    return 0;
+  for (const item of loadedSettings) {
+    settingsMap[
+      getSettingsKey(
+        item.peer_user_id
+          ? { peerUserId: item.peer_user_id }
+          : { groupId: item.group_id! },
+      )
+    ] = item;
   }
 
-  const { count, error } = await supabase
-    .from("messages")
-    .select("*", { count: "exact", head: true })
-    .eq("group_id", groupId)
-    .neq("sender_id", userId)
-    .gt("created_at", lastReadAt);
-
-  if (error) return 0;
-  return count || 0;
+  return settingsMap;
 }
 
-export async function getTotalUnreadMessageCount(userId: string) {
-  const mutedPeerIds = new Set(await getMutedPeerUserIds(userId));
-  const mutedGroupIds = await getMutedGroupIds(userId);
-
-  const { data: directPeers } = await supabase
-    .from("messages")
-    .select("sender_id")
-    .eq("receiver_id", userId)
-    .is("group_id", null)
-    .not("sender_id", "is", null);
-
-  const uniquePeerIds = Array.from(
-    new Set(
-      (directPeers || [])
-        .map((row) => row.sender_id as string)
-        .filter(Boolean),
-    ),
-  );
-
+function conversationCountsAsTotal(counts: {
+  direct: Map<string, number>;
+  groups: Map<string, number>;
+}) {
   let total = 0;
-  for (const peerId of uniquePeerIds) {
-    if (mutedPeerIds.has(peerId)) continue;
-    total += await getUnreadCountForConversation(userId, peerId);
-  }
-
-  const { data: memberships } = await supabase
-    .from("chat_group_members")
-    .select("group_id")
-    .eq("user_id", userId);
-
-  for (const row of memberships || []) {
-    const groupId = row.group_id as string;
-    if (!groupId || mutedGroupIds.has(groupId)) continue;
-    total += await countGroupUnreadMessages(userId, groupId);
-  }
-
+  for (const count of counts.direct.values()) total += count;
+  for (const count of counts.groups.values()) total += count;
   return total;
+}
+
+function isVisibleInChatList(
+  settingsMap: ConversationSettingsMap,
+  target: { peerUserId: string } | { groupId: string },
+) {
+  const key = getSettingsKey(target);
+  const settings = settingsMap[key];
+  if (settings?.muted) return false;
+  if (settings?.hidden_at) return false;
+  return true;
+}
+
+async function loadUserRole(userId: string) {
+  const { data } = await supabase
+    .from("profiles")
+    .select("role, coach_id")
+    .eq("id", userId)
+    .maybeSingle();
+
+  return {
+    role: (data?.role as string) || "atleet",
+    coachId: (data?.coach_id as string | null) || null,
+  };
+}
+
+async function loadVisibleDirectPeerIds(
+  userId: string,
+  role: string,
+  coachId: string | null,
+) {
+  if (isCoachLikeRole(role)) {
+    let contactQuery = supabase.from("profiles").select("id");
+
+    if (isAdminRole(role)) {
+      contactQuery = contactQuery
+        .eq("role", "coach")
+        .neq("id", userId);
+    } else {
+      contactQuery = contactQuery.eq("role", "atleet").eq("coach_id", userId);
+    }
+
+    const { data: profiles } = await contactQuery;
+    return (profiles || []).map((row) => row.id as string);
+  }
+
+  return coachId ? [coachId] : [];
+}
+
+/**
+ * Unread total for conversations the chat list can actually show — same peers,
+ * groups, mute/hide, and block rules as {@link hydrateChatOverviewUnreadCounts}.
+ */
+export async function getTotalUnreadMessageCount(
+  userId: string,
+  roleHint?: string,
+) {
+  const [profile, settingsRows, blockedPeerIds, groups] = await Promise.all([
+    loadUserRole(userId),
+    loadAllConversationSettings(userId),
+    loadBlockedUserIds(userId),
+    loadUserChatGroups(userId),
+  ]);
+
+  const role = roleHint || profile.role;
+
+  const settingsMap = buildConversationSettingsMap(settingsRows);
+  const blockedSet = new Set(blockedPeerIds);
+
+  const peerUserIds = (
+    await loadVisibleDirectPeerIds(userId, role, profile.coachId)
+  )
+    .filter((peerId) => !blockedSet.has(peerId))
+    .filter((peerId) =>
+      isVisibleInChatList(settingsMap, { peerUserId: peerId }),
+    );
+
+  const groupIds = groups
+    .map((group) => group.id)
+    .filter((groupId) => isVisibleInChatList(settingsMap, { groupId }));
+
+  const counts = await loadUnreadCountsForConversations(userId, {
+    peerUserIds,
+    groupIds,
+  });
+
+  return conversationCountsAsTotal(counts);
 }
 
 export async function getAthleteNotificationCount(athleteId: string) {
@@ -141,12 +148,15 @@ export async function getAthleteNotificationCount(athleteId: string) {
   return getUnreadCountForConversation(athleteId, coachId);
 }
 
-export async function getUnreadMessageCount(userId: string) {
-  return getTotalUnreadMessageCount(userId);
+export async function getUnreadMessageCount(userId: string, roleHint?: string) {
+  return getTotalUnreadMessageCount(userId, roleHint);
 }
 
-export async function getUnopenedConversationCount(userId: string) {
-  return getTotalUnreadMessageCount(userId);
+export async function getUnopenedConversationCount(
+  userId: string,
+  roleHint?: string,
+) {
+  return getTotalUnreadMessageCount(userId, roleHint);
 }
 
 export async function getUnreadCountForConversation(

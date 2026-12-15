@@ -139,7 +139,10 @@ export default function CoachMobileDashboardSearch({
     };
   } | null>(null);
   const [dropdownMounted, setDropdownMounted] = useState(false);
-  const { items, athleteDetailsById, loading } = useCommandPaletteSearch({ enabled: true });
+  const [searchActive, setSearchActive] = useState(false);
+  const { items, athleteDetailsById, loading } = useCommandPaletteSearch({
+    enabled: searchActive || query.trim().length > 0,
+  });
   const { keyboardInset } = useKeyboardViewport();
   const pickerMode = parseAthletePickerMode(query);
   const infoPickerMode = isAthleteInfoPickerMode(pickerMode) ? pickerMode : null;
@@ -296,6 +299,7 @@ export default function CoachMobileDashboardSearch({
 
   const handleSearchFocus = useCallback(
     (event: ReactFocusEvent<HTMLInputElement>) => {
+      setSearchActive(true);
       const input = event.currentTarget;
       const cursorAt = input.selectionStart ?? query.length;
       focusInputWithoutScroll(input, cursorAt);

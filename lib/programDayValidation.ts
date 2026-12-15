@@ -33,8 +33,8 @@ export const OVERDUE_BUTTON_GROUP_CLASS = "ring-2 ring-red-400 rounded-xl";
 export const OVERDUE_CARD_BOX_CLASS =
   "border-red-500 bg-red-50 text-red-700";
 
-export const ATHLETE_PLACEHOLDER_INPUT_CLASS =
-  "placeholder:text-gray-300";
+/* Color comes from CSS ::placeholder + -webkit-text-fill-color (iOS-safe). */
+export const ATHLETE_PLACEHOLDER_INPUT_CLASS = "";
 
 export type AthleteSetRow = {
   reps?: string | null;

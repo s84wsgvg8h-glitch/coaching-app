@@ -4,6 +4,7 @@ import "@/styles/todo-kanban.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, ListTodo, Loader2 } from "lucide-react";
 import AppShell from "@/components/AppShell";
+import { useAuth } from "@/components/AuthProvider";
 import { SkeletonList } from "@/components/ui/Skeleton";
 import EmptyState from "@/components/ui/EmptyState";
 import { PageContainer, PageHeader } from "@/components/ui/design-system";
@@ -79,6 +80,7 @@ function buildCompletedTodo(todo: CoachTodo): CoachTodo {
 }
 
 export default function TodoPage() {
+  const { userId: authUserId, role: authRole, loading: authLoading } = useAuth();
   const [coachId, setCoachId] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
   const [todos, setTodos] = useState<CoachTodo[]>([]);
@@ -147,55 +149,57 @@ export default function TodoPage() {
 
   useEffect(() => {
     document.title = "To-do";
+  }, []);
 
-    async function init() {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+  useEffect(() => {
+    if (authLoading) return;
+    if (!authUserId) {
+      window.location.href = "/login";
+      return;
+    }
 
-      if (!user) {
-        window.location.href = "/login";
-        return;
-      }
+    if (!isCoachLikeRole(authRole)) {
+      window.location.href = "/dashboard";
+      return;
+    }
 
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", user.id)
-        .single();
+    let cancelled = false;
 
-      if (!isCoachLikeRole(profile?.role)) {
-        window.location.href = "/dashboard";
-        return;
-      }
-
-      const admin = profile?.role === "admin";
-      setCoachId(user.id);
+    async function init(viewerId: string, viewerRole: string) {
+      const admin = viewerRole === "admin";
+      setCoachId(viewerId);
       setIsAdmin(admin);
 
-      const { data: athletes } = await supabase
-        .from("profiles")
-        .select("id, full_name")
-        .eq("role", "atleet")
-        .order("full_name", { ascending: true });
+      const [{ data: athletes }, todosResult] = await Promise.all([
+        supabase
+          .from("profiles")
+          .select("id, full_name")
+          .eq("role", "atleet")
+          .order("full_name", { ascending: true }),
+        loadCoachTodosFast(viewerId, {
+          includeOldCompleted: true,
+          isAdmin: admin,
+        }),
+      ]);
+
+      if (cancelled) return;
 
       setAthleteOptions(athletes || []);
 
-      const { data, error } = await loadCoachTodosFast(user.id, {
-        includeOldCompleted: true,
-        isAdmin: admin,
-      });
-      if (error) {
-        setErrorMessage(error.message);
+      if (todosResult.error) {
+        setErrorMessage(todosResult.error.message);
         setTodos([]);
       } else {
-        setTodos(data);
+        setTodos(todosResult.data);
       }
       setLoading(false);
     }
 
-    void init();
-  }, []);
+    void init(authUserId, authRole);
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, authRole, authUserId]);
 
   useEffect(() => {
     function handleSearch(event: Event) {

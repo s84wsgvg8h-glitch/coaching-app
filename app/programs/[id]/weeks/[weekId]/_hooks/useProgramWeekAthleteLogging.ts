@@ -11,7 +11,16 @@ import {
   type AthleteVideoSubmitTarget,
 } from "@/lib/athleteVideoSubmit";
 import { captureVideoThumbnail } from "@/lib/videoThumbnail";
-import { mergeAthleteSetRowsWithDefaults } from "@/lib/athleteSetDefaults";
+import {
+  ATHLETE_SET_FIELDS,
+  athleteSetFieldKey,
+  cascadeAthleteSetField,
+  collectTouchedAthleteSetFieldKeys,
+  getCascadedRowsToPersist,
+  isCascadedGhostField,
+  mergeAthleteSetRowsWithDefaults,
+  type AthleteSetField,
+} from "@/lib/athleteSetDefaults";
 import { estimateE1rmFromSet, formatPrescriptionIntensity, parseSetNumber } from "@/lib/exercisePrescription";
 import { normalizeExerciseName } from "@/lib/programWeek/exerciseUtils";
 import type {
@@ -62,6 +71,9 @@ export function useProgramWeekAthleteLogging({
   const [athleteExercisePanelOpen, setAthleteExercisePanelOpen] = useState(false);
   const [selectedAthleteExerciseId, setSelectedAthleteExerciseId] = useState("");
   const [athleteSetInputs, setAthleteSetInputs] = useState<Record<string, AthleteExerciseSet[]>>({});
+  const [athleteSetTouchedKeys, setAthleteSetTouchedKeys] = useState<
+    Record<string, Set<string>>
+  >({});
   const [loadingAthleteSets, setLoadingAthleteSets] = useState(false);
   const [athleteNotesByExercise, setAthleteNotesByExercise] = useState<Record<string, AthleteExerciseNote>>({});
   const [athleteVideosBySet, setAthleteVideosBySet] = useState<Record<string, AthleteExerciseVideo>>({});
@@ -856,13 +868,19 @@ export function useProgramWeekAthleteLogging({
     }
 
     const exercise = findExerciseById(exerciseId);
+    const savedRows = data || [];
     const mergedRows = exercise
       ? mergeAthleteSetRowsWithDefaults(
           exercise,
-          data || [],
+          savedRows,
           getSetCount(exercise),
         )
-      : data || [];
+      : savedRows;
+
+    setAthleteSetTouchedKeys((current) => ({
+      ...current,
+      [exerciseId]: collectTouchedAthleteSetFieldKeys(savedRows),
+    }));
 
     setAthleteSetInputs((current) => ({
       ...current,
@@ -870,33 +888,69 @@ export function useProgramWeekAthleteLogging({
     }));
   }
 
+  function getTouchedKeysForExercise(exerciseId: string) {
+    return athleteSetTouchedKeys[exerciseId] ?? new Set<string>();
+  }
+
+  function markAthleteSetFieldTouched(
+    exerciseId: string,
+    setNumber: number,
+    field: AthleteSetField,
+  ) {
+    const sourceKey = athleteSetFieldKey(setNumber, field);
+    setAthleteSetTouchedKeys((current) => {
+      const next = new Set(current[exerciseId] ?? []);
+      next.add(sourceKey);
+      return { ...current, [exerciseId]: next };
+    });
+  }
+
+  function isAthleteSetFieldGhost(
+    exerciseId: string,
+    setNumber: number,
+    field: AthleteSetField,
+  ) {
+    const exercise = findExerciseById(exerciseId);
+    const rows = exercise
+      ? getSetRowsForExercise(exercise)
+      : athleteSetInputs[exerciseId] || [];
+    const row = rows.find((item) => item.set_number === setNumber);
+    return isCascadedGhostField(
+      setNumber,
+      field,
+      row?.[field],
+      getTouchedKeysForExercise(exerciseId),
+    );
+  }
 
   function updateAthleteSetLocal(
     exercise: ProgramExercise,
     setNumber: number,
-    field: "reps" | "weight" | "rpe",
+    field: AthleteSetField,
     value: string,
   ) {
     const currentRows = getSetRowsForExercise(exercise);
+    const touchedKeys = getTouchedKeysForExercise(exercise.id);
+    const { rows: nextRows } = cascadeAthleteSetField(
+      currentRows,
+      setNumber,
+      field,
+      value,
+      touchedKeys,
+    );
+
+    markAthleteSetFieldTouched(exercise.id, setNumber, field);
 
     setAthleteSetInputs((current) => ({
       ...current,
-      [exercise.id]: currentRows.map((row) =>
-        row.set_number === setNumber
-          ? {
-              ...row,
-              [field]: value,
-            }
-          : row,
-      ),
+      [exercise.id]: nextRows,
     }));
   }
-
 
   async function saveAthleteSetField(
     exercise: ProgramExercise,
     setNumber: number,
-    field: "reps" | "weight" | "rpe",
+    field: AthleteSetField,
     value: string,
   ) {
     const ownerAthleteId = getOwnerAthleteId();
@@ -907,43 +961,65 @@ export function useProgramWeekAthleteLogging({
     }
 
     const currentRows = getSetRowsForExercise(exercise);
-    const currentRow = currentRows.find((row) => row.set_number === setNumber);
+    const touchedKeys = getTouchedKeysForExercise(exercise.id);
+    const { rows: nextRows, cascadedKeys } = cascadeAthleteSetField(
+      currentRows,
+      setNumber,
+      field,
+      value,
+      touchedKeys,
+    );
 
-    const nextRow = {
+    const sourceRow = nextRows.find((row) => row.set_number === setNumber);
+    if (!sourceRow) return;
+
+    const nextPersistedRow = {
       program_exercise_id: exercise.id,
       athlete_id: ownerAthleteId,
       set_number: setNumber,
-      reps: currentRow?.reps || "",
-      weight: currentRow?.weight || "",
-      rpe: currentRow?.rpe || "",
-      [field]: value,
+      reps: sourceRow.reps || "",
+      weight: sourceRow.weight || "",
+      rpe: sourceRow.rpe || "",
     };
 
+    const cascadedRows = getCascadedRowsToPersist(
+      nextRows,
+      setNumber,
+      field,
+      cascadedKeys,
+    ).map((row) => ({
+      program_exercise_id: exercise.id,
+      athlete_id: ownerAthleteId,
+      set_number: row.set_number,
+      reps: row.reps || "",
+      weight: row.weight || "",
+      rpe: row.rpe || "",
+    }));
+
     const previousInputs = athleteSetInputs;
+    const previousTouched = athleteSetTouchedKeys;
+
+    markAthleteSetFieldTouched(exercise.id, setNumber, field);
 
     setAthleteSetInputs((current) => ({
       ...current,
-      [exercise.id]: getSetRowsForExercise(exercise).map((row) =>
-        row.set_number === setNumber
-          ? {
-              ...row,
-              ...nextRow,
-            }
-          : row,
-      ),
+      [exercise.id]: nextRows,
     }));
 
     try {
       await runSave(async () => {
-        await persistAthleteSetRow(nextRow);
+        await persistAthleteSetRow(nextPersistedRow);
+        for (const row of cascadedRows) {
+          await persistAthleteSetRow(row);
+        }
       });
 
       onOfflineQueueCountChange(getOfflineSetQueueCount());
     } catch {
       setAthleteSetInputs(previousInputs);
+      setAthleteSetTouchedKeys(previousTouched);
     }
   }
-
 
   async function copyAthleteSetToNextRow(
     exercise: ProgramExercise,
@@ -968,6 +1044,7 @@ export function useProgramWeekAthleteLogging({
     };
 
     const previousInputs = athleteSetInputs;
+    const previousTouched = athleteSetTouchedKeys;
 
     setAthleteSetInputs((current) => ({
       ...current,
@@ -981,6 +1058,14 @@ export function useProgramWeekAthleteLogging({
       ),
     }));
 
+    setAthleteSetTouchedKeys((current) => {
+      const next = new Set(current[exercise.id] ?? []);
+      for (const field of ATHLETE_SET_FIELDS) {
+        next.add(athleteSetFieldKey(nextSetNumber, field));
+      }
+      return { ...current, [exercise.id]: next };
+    });
+
     try {
       await runSave(async () => {
         await persistAthleteSetRow(copiedRow);
@@ -988,6 +1073,7 @@ export function useProgramWeekAthleteLogging({
       onOfflineQueueCountChange(getOfflineSetQueueCount());
     } catch {
       setAthleteSetInputs(previousInputs);
+      setAthleteSetTouchedKeys(previousTouched);
     }
   }
 
@@ -1041,7 +1127,6 @@ export function useProgramWeekAthleteLogging({
 
       if (nextField) {
         nextField.focus();
-        nextField.select();
       }
     }
 
@@ -1051,7 +1136,6 @@ export function useProgramWeekAthleteLogging({
 
       if (previousField) {
         previousField.focus();
-        previousField.select();
       }
     }
   }
@@ -1129,6 +1213,7 @@ export function useProgramWeekAthleteLogging({
     openAthleteExercisePanel,
     updateAthleteSetLocal,
     saveAthleteSetField,
+    isAthleteSetFieldGhost,
     copyAthleteSetToNextRow,
     handleAthleteSetArrowNavigation,
     getAthleteSetVideo,

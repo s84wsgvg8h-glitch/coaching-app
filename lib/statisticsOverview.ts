@@ -17,25 +17,29 @@ import type { WeeklyVolumeRow } from "@/lib/chatVolumeData";
 import {
   buildCombinedWeeklyE1rmSeries,
   buildWeeklyE1rmSeries,
+  findE1rmPrIndex,
   formatKg,
   formatPercent,
   getTrendDelta,
+  trimE1rmSeriesToPlottedRange,
 } from "@/lib/statisticsE1rm";
-import { buildGlPointsTotalSeries } from "@/lib/statisticsGlPoints";
+
+export type OverviewKpiId =
+  | "squat"
+  | "bench"
+  | "deadlift"
+  | "total"
+  | "bodyweight";
 
 export type OverviewKpi = {
+  id: OverviewKpiId;
   label: string;
   value: string;
   change: string;
   changeTone: "up" | "down" | "neutral";
-  sparkline: number[];
+  /** May include nulls so sparse lifts keep the same X proportion as Bench. */
+  sparkline: Array<number | null>;
   sparkColor: string;
-  clickable?: boolean;
-};
-
-export type OverviewInsight = {
-  id: string;
-  text: string;
 };
 
 function round1(value: number) {
@@ -57,21 +61,30 @@ function formatSignedPercent(delta: number) {
 }
 
 function liftSparkline(setRows: StatisticsSetRow[], lift: SbdLift) {
-  return buildWeeklyE1rmSeries(setRows, lift, "weekly_best", "competition")
-    .map((point) => point.value)
-    .filter((value): value is number => value !== null);
+  // Align onto shared S/B/D weeks (internal null gaps), then trim leading/trailing
+  // empty weeks so the sparkline fills the card like the single-lift charts.
+  return trimE1rmSeriesToPlottedRange(
+    buildWeeklyE1rmSeries(setRows, lift, "weekly_best"),
+  ).map((point) => point.value);
 }
 
-function liftLatestPeak(
+function liftValues(series: Array<number | null>) {
+  return series.filter((value): value is number => value !== null);
+}
+
+/**
+ * KPI e1RM = max of the same weekly_best series the chart PR badge uses
+ * (`findE1rmPrIndex`) — not the latest week.
+ */
+function liftChartPrPeak(
   setRows: StatisticsSetRow[],
   lift: SbdLift,
 ): number | null {
-  const values = liftSparkline(setRows, lift);
-  return values.length > 0 ? values[values.length - 1]! : null;
-}
-
-function liftDelta(setRows: StatisticsSetRow[], lift: SbdLift) {
-  return getTrendDelta(liftSparkline(setRows, lift));
+  const series = liftSparkline(setRows, lift);
+  const prIndex = findE1rmPrIndex(series.map((value) => ({ value })));
+  if (prIndex === undefined) return null;
+  const peak = series[prIndex];
+  return typeof peak === "number" ? peak : null;
 }
 
 function topSetRpeSeries(setRows: StatisticsSetRow[]) {
@@ -138,22 +151,23 @@ function fatigueSeries(rows: StatisticsFatigueRow[]) {
   return Array.from(grouped.values()).map((values) => Math.round(average(values)));
 }
 
-function seriesDelta(values: number[], asPercent = false) {
-  if (values.length < 5) return 0;
+/** First → latest datapoint delta for all-time overview KPIs. */
+function allTimeDelta(values: number[], asPercent = false) {
+  if (values.length < 2) return 0;
 
-  const recent = values.slice(-4);
-  const previous = values.slice(-8, -4);
-  if (previous.length === 0) return 0;
+  const first = values[0]!;
+  const last = values[values.length - 1]!;
+  const delta = last - first;
 
-  const recentAvg = average(recent);
-  const previousAvg = average(previous);
-  const delta = recentAvg - previousAvg;
-
-  if (asPercent && previousAvg > 0) {
-    return round1((delta / previousAvg) * 100);
+  if (asPercent && first !== 0) {
+    return round1((delta / Math.abs(first)) * 100);
   }
 
   return round1(delta);
+}
+
+function formatAllTimeChangeKg(delta: number) {
+  return `${formatSignedKg(delta)} vs start`;
 }
 
 function trainingLoadLabel(setRows: StatisticsSetRow[], volumeRows: WeeklyVolumeRow[]) {
@@ -172,13 +186,15 @@ export function formatOverviewPeriodLabel(
   period: StatisticsPeriodFilter,
   blockMetas: BlockMeta[],
 ) {
-  if (period.preset === "all") return "Alle blocks";
+  if (period.preset === "all") return "All time";
   if (period.preset === "current") {
     const current = blockMetas.at(-1);
     return current?.blockTitle || "Huidig block";
   }
   if (period.preset === "last_year") return "Laatste jaar";
   if (period.preset === "last_4_weeks") return "Laatste 4 weken";
+  if (period.preset === "last_3_months") return "3 maanden";
+  if (period.preset === "last_6_months") return "6 maanden";
   if (period.preset === "custom") {
     const from = blockMetas.find((block) => block.blockId === period.fromBlockId);
     const to = blockMetas.find((block) => block.blockId === period.toBlockId);
@@ -217,16 +233,16 @@ export function buildOverviewKpis(input: {
   setRows: StatisticsSetRow[];
   bwRows: StatisticsBwRow[];
   volumeRows: WeeklyVolumeRow[];
-  referenceMaxes: Record<SbdLift, number | null>;
+  /** @deprecated Unused — KPI peaks come from the same e1RM series as charts. */
+  referenceMaxes?: Record<SbdLift, number | null>;
 }) {
-  const { setRows, bwRows, volumeRows, referenceMaxes } = input;
+  const { setRows, bwRows, volumeRows } = input;
 
-  const squatPeak =
-    liftLatestPeak(setRows, "squat") ?? referenceMaxes.squat;
-  const benchPeak =
-    liftLatestPeak(setRows, "bench") ?? referenceMaxes.bench;
-  const deadliftPeak =
-    liftLatestPeak(setRows, "deadlift") ?? referenceMaxes.deadlift;
+  // Same weekly_best series + PR index as e1RM detail charts — KPI value === chart 🏆.
+  // Never fall back to profile current maxes or "latest week" (that desynced KPI from PR).
+  const squatPeak = liftChartPrPeak(setRows, "squat");
+  const benchPeak = liftChartPrPeak(setRows, "bench");
+  const deadliftPeak = liftChartPrPeak(setRows, "deadlift");
 
   const projectedTotal =
     (squatPeak || 0) + (benchPeak || 0) + (deadliftPeak || 0);
@@ -234,132 +250,78 @@ export function buildOverviewKpis(input: {
   const projectedSeries = buildCombinedWeeklyE1rmSeries(
     setRows,
     "weekly_best",
-    "competition",
-  ).map((point) => (point.squat || 0) + (point.bench || 0) + (point.deadlift || 0));
+  ).map((point) => {
+    const lifts = [point.squat, point.bench, point.deadlift].filter(
+      (value): value is number => typeof value === "number",
+    );
+    if (lifts.length === 0) return null;
+    return lifts.reduce((sum, value) => sum + value, 0);
+  });
 
-  const glSeries = buildGlPointsTotalSeries(setRows, bwRows, "weekly_best", {
-    squat: "competition",
-    bench: "competition",
-    deadlift: "competition",
-  })
-    .map((point) => point.value)
-    .filter((value): value is number => value !== null);
+  const bwSeries = buildBwWeeklyChart(bwRows, EMPTY_DATE_RANGE).map(
+    (point) => point.value,
+  );
 
-  const bwSeries = buildBwWeeklyChart(bwRows, EMPTY_DATE_RANGE)
-    .map((point) => point.value)
-    .filter((value): value is number => value !== null);
+  const squatSpark = liftSparkline(setRows, "squat");
+  const benchSpark = liftSparkline(setRows, "bench");
+  const deadliftSpark = liftSparkline(setRows, "deadlift");
+  const squatAllTime = allTimeDelta(liftValues(squatSpark));
+  const benchAllTime = allTimeDelta(liftValues(benchSpark));
+  const deadliftAllTime = allTimeDelta(liftValues(deadliftSpark));
+  const projectedAllTime = allTimeDelta(liftValues(projectedSeries));
+  const bwAllTime = allTimeDelta(liftValues(bwSeries));
 
   const kpis: OverviewKpi[] = [
     {
+      id: "squat",
       label: "Squat e1RM",
       value: formatKg(squatPeak),
-      change: `${formatSignedKg(liftDelta(setRows, "squat"))} vs vorige 4 weken`,
-      changeTone: liftDelta(setRows, "squat") >= 0 ? "up" : "down",
-      sparkline: liftSparkline(setRows, "squat"),
+      change: formatAllTimeChangeKg(squatAllTime),
+      changeTone: squatAllTime >= 0 ? "up" : "down",
+      sparkline: squatSpark,
       sparkColor: "#a855f7",
     },
     {
+      id: "bench",
       label: "Bench e1RM",
       value: formatKg(benchPeak),
-      change: `${formatSignedKg(liftDelta(setRows, "bench"))} vs vorige 4 weken`,
-      changeTone: liftDelta(setRows, "bench") >= 0 ? "up" : "down",
-      sparkline: liftSparkline(setRows, "bench"),
+      change: formatAllTimeChangeKg(benchAllTime),
+      changeTone: benchAllTime >= 0 ? "up" : "down",
+      sparkline: benchSpark,
       sparkColor: "#3b82f6",
     },
     {
+      id: "deadlift",
       label: "Deadlift e1RM",
       value: formatKg(deadliftPeak),
-      change: `${formatSignedKg(liftDelta(setRows, "deadlift"))} vs vorige 4 weken`,
-      changeTone: liftDelta(setRows, "deadlift") >= 0 ? "up" : "down",
-      sparkline: liftSparkline(setRows, "deadlift"),
+      change: formatAllTimeChangeKg(deadliftAllTime),
+      changeTone: deadliftAllTime >= 0 ? "up" : "down",
+      sparkline: deadliftSpark,
       sparkColor: "#10b981",
     },
     {
+      id: "total",
       label: "Projected total",
       value: formatKg(projectedTotal),
-      change: `${formatSignedKg(seriesDelta(projectedSeries))} vs vorige 4 weken`,
-      changeTone: seriesDelta(projectedSeries) >= 0 ? "up" : "down",
+      change: formatAllTimeChangeKg(projectedAllTime),
+      changeTone: projectedAllTime >= 0 ? "up" : "down",
       sparkline: projectedSeries,
       sparkColor: "#e5e7eb",
     },
     {
-      label: "GL Points",
-      value: glSeries.length > 0 ? `${round1(glSeries[glSeries.length - 1]!)} pts` : "-",
-      change: `${seriesDelta(glSeries) >= 0 ? "+" : ""}${round1(seriesDelta(glSeries))} pts vs vorige 4 weken`,
-      changeTone: seriesDelta(glSeries) >= 0 ? "up" : "down",
-      sparkline: glSeries,
-      sparkColor: "#eab308",
-    },
-    {
+      id: "bodyweight",
       label: "Bodyweight",
-      value: bwSeries.length > 0 ? `${round1(bwSeries[bwSeries.length - 1]!)} kg` : "-",
-      change: `${formatSignedKg(seriesDelta(bwSeries))} vs vorige 4 weken`,
-      changeTone: seriesDelta(bwSeries) <= 0 ? "up" : "neutral",
+      value: (() => {
+        const latest = liftValues(bwSeries).at(-1);
+        return latest !== undefined ? `${round1(latest)} kg` : "-";
+      })(),
+      change: formatAllTimeChangeKg(bwAllTime),
+      changeTone: bwAllTime <= 0 ? "up" : "neutral",
       sparkline: bwSeries,
       sparkColor: "#94a3b8",
-      clickable: true,
     },
   ];
-
   return kpis;
-}
-
-export function buildOverviewInsights(input: {
-  setRows: StatisticsSetRow[];
-  volumeRows: WeeklyVolumeRow[];
-  fatigueRows: StatisticsFatigueRow[];
-}) {
-  const { setRows, volumeRows, fatigueRows } = input;
-  const insights: OverviewInsight[] = [];
-
-  const squatDelta = liftDelta(setRows, "squat");
-  const benchDelta = liftDelta(setRows, "bench");
-  const deadliftDelta = liftDelta(setRows, "deadlift");
-
-  const strongestLift =
-    deadliftDelta >= squatDelta && deadliftDelta >= benchDelta
-      ? "Deadlift"
-      : squatDelta >= benchDelta
-        ? "Squat"
-        : "Bench";
-
-  if (Math.max(squatDelta, benchDelta, deadliftDelta) > 0) {
-    insights.push({
-      id: "strongest-lift",
-      text: `${strongestLift} e1RM stijgt het sterkst.`,
-    });
-  }
-
-  const sets = totalHardSets(volumeRows);
-  const fatigue = fatigueSeries(fatigueRows);
-  const highVolume = average(sets.slice(-4)) >= 24;
-  const risingFatigue = seriesDelta(fatigue) > 2;
-
-  if (highVolume) {
-    insights.push({
-      id: "volume",
-      text: risingFatigue
-        ? "Volume is hoog, fatigue loopt iets op."
-        : "Volume is hoog in de laatste weken.",
-    });
-  }
-
-  const rpeSeries = topSetRpeSeries(setRows);
-  if (average(rpeSeries.slice(-4)) >= 8 || risingFatigue) {
-    insights.push({
-      id: "deload",
-      text: "Overweeg deload in volgende block.",
-    });
-  }
-
-  if (insights.length === 0) {
-    insights.push({
-      id: "steady",
-      text: "Trends zijn stabiel in de geselecteerde periode.",
-    });
-  }
-
-  return insights.slice(0, 3);
 }
 
 export function getOverviewBlockMetas(
@@ -400,13 +362,18 @@ export function buildOverviewMiniMetrics(input: {
     .map((point) => point.value)
     .filter((value): value is number => value !== null);
 
+  const volumeAllTime = allTimeDelta(sets, true);
+  const tonnageAllTime = allTimeDelta(tonnage, true);
+  const intensityAllTime = allTimeDelta(intensity, true);
+  const fatigueAllTime = allTimeDelta(fatigue);
+
   return {
     volume: {
       value:
         sets.length > 0
           ? `${Math.round(average(sets.slice(-4)))} sets`
           : "-",
-      change: formatSignedPercent(seriesDelta(sets, true)),
+      change: formatSignedPercent(volumeAllTime),
       series: sets,
       color: "#3b82f6",
     },
@@ -415,7 +382,7 @@ export function buildOverviewMiniMetrics(input: {
         tonnage.length > 0
           ? `${round1(average(tonnage.slice(-4)) / 1000)} ton`
           : "-",
-      change: formatSignedPercent(seriesDelta(tonnage, true)),
+      change: formatSignedPercent(tonnageAllTime),
       series: tonnage,
       color: "#10b981",
     },
@@ -424,7 +391,7 @@ export function buildOverviewMiniMetrics(input: {
         intensity.length > 0
           ? `${Math.round(average(intensity.slice(-4)))}%`
           : "-",
-      change: formatSignedPercent(seriesDelta(intensity, true)),
+      change: formatSignedPercent(intensityAllTime),
       series: intensity,
       color: "#a855f7",
     },
@@ -433,7 +400,7 @@ export function buildOverviewMiniMetrics(input: {
         fatigue.length > 0
           ? `${Math.round(average(fatigue.slice(-4)))} / 100`
           : "-",
-      change: `${seriesDelta(fatigue) >= 0 ? "+" : ""}${seriesDelta(fatigue)}`,
+      change: `${fatigueAllTime >= 0 ? "+" : ""}${fatigueAllTime}`,
       series: fatigue,
       color: "#f97316",
     },
@@ -442,7 +409,7 @@ export function buildOverviewMiniMetrics(input: {
         bodyweight.length > 0
           ? formatKg(bodyweight[bodyweight.length - 1])
           : "-",
-      change: formatSignedKg(seriesDelta(bodyweight)),
+      change: formatSignedKg(allTimeDelta(bodyweight)),
       series: bodyweight,
       color: "#94a3b8",
     },

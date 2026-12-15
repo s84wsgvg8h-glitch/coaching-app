@@ -6,7 +6,16 @@ import {
   type E1rmChartMode,
   type E1rmChartPoint,
 } from "@/lib/statisticsE1rm";
-import type { LiftVariantFilter } from "@/lib/statisticsLiftCatalog";
+import {
+  TONNAGE_LIFT_VARIANT_FILTER,
+  type LiftVariantFilter,
+} from "@/lib/statisticsLiftCatalog";
+
+const FULL_FAMILY_VARIANT_FILTERS: Record<SbdLift, LiftVariantFilter> = {
+  squat: TONNAGE_LIFT_VARIANT_FILTER,
+  bench: TONNAGE_LIFT_VARIANT_FILTER,
+  deadlift: TONNAGE_LIFT_VARIANT_FILTER,
+};
 
 function roundGl(value: number) {
   return Math.round(value * 10) / 10;
@@ -60,7 +69,7 @@ export function buildGlPointsSbdSeries(
   setRows: StatisticsSetRow[],
   bwRows: StatisticsBwRow[],
   mode: E1rmChartMode,
-  variantFilters: Record<SbdLift, LiftVariantFilter>,
+  variantFilters: Record<SbdLift, LiftVariantFilter> = FULL_FAMILY_VARIANT_FILTERS,
 ): E1rmChartPoint[] {
   const e1rmSeries = buildCombinedWeeklyE1rmSeries(setRows, mode, variantFilters);
   const bwWeeks = bwByWeekKey(bwRows);
@@ -87,7 +96,7 @@ export function buildGlPointsTotalSeries(
   setRows: StatisticsSetRow[],
   bwRows: StatisticsBwRow[],
   mode: E1rmChartMode,
-  variantFilters: Record<SbdLift, LiftVariantFilter>,
+  variantFilters: Record<SbdLift, LiftVariantFilter> = FULL_FAMILY_VARIANT_FILTERS,
 ): E1rmChartPoint[] {
   const e1rmSeries = buildCombinedWeeklyE1rmSeries(setRows, mode, variantFilters);
   const bwWeeks = bwByWeekKey(bwRows);

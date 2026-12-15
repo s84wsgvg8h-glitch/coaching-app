@@ -6,7 +6,56 @@ export type NavLink = {
   title: string;
   description: string;
   badge?: number;
+  children?: NavLink[];
 };
+
+const COACH_KENNISBANK_LINK: NavLink = {
+  href: "/kennisbank",
+  icon: "📚",
+  title: "Kennisbank & AI-vragen",
+  description: "Curated kennis en atleten-AI vragen.",
+};
+
+const COACH_MERCH_LINK: NavLink = {
+  href: "/merch",
+  icon: "👕",
+  title: "Merch",
+  description: "Teamkleding en merchandise.",
+};
+
+/** Search and command palette stay flat; sidebar hierarchy uses `children`. */
+export function flattenNavLinks(links: NavLink[]): NavLink[] {
+  const flat: NavLink[] = [];
+
+  for (const link of links) {
+    const { children, ...item } = link;
+    flat.push(item);
+    if (children?.length) flat.push(...flattenNavLinks(children));
+  }
+
+  return flat;
+}
+
+function visibleNavLinks(links: NavLink[], excluded: Set<string>): NavLink[] {
+  const visible: NavLink[] = [];
+
+  for (const link of links) {
+    const children = link.children?.length
+      ? visibleNavLinks(link.children, excluded)
+      : [];
+
+    if (excluded.has(link.href)) {
+      visible.push(...children);
+      continue;
+    }
+
+    visible.push(
+      children.length > 0 ? { ...link, children } : { ...link, children: undefined },
+    );
+  }
+
+  return visible;
+}
 
 export function getNavLinks(
   role: string,
@@ -21,22 +70,10 @@ export function getNavLinks(
       description: "Kies een atleet en start met coachen.",
     },
     {
-      href: "/kennisbank",
-      icon: "📚",
-      title: "Kennisbank & AI-vragen",
-      description: "Curated kennis en atleten-AI vragen.",
-    },
-    {
-      href: "/agenda",
-      icon: "🗓️",
-      title: "Agenda",
-      description: "Afspraken en planning.",
-    },
-    {
-      href: "/wedstrijd-kalender",
-      icon: "📅",
-      title: "Wedstrijd kalender",
-      description: "Bekijk en beheer wedstrijden.",
+      href: "/vereniging",
+      icon: "🏛️",
+      title: "Vereniging",
+      description: "Clubleden, dopingstatus en wedstrijdkalender.",
     },
     {
       href: "/data",
@@ -45,16 +82,11 @@ export function getNavLinks(
       description: "Statistieken, grafieken en ruwe data.",
     },
     {
-      href: "/leaderboard",
-      icon: "🏆",
-      title: "Leaderboard",
-      description: "Bekijk rankings en prestaties.",
-    },
-    {
       href: "/oefeningenbibliotheek",
       icon: "📖",
       title: "Oefeningenbibliotheek",
       description: "Uitlegvideo's per oefening.",
+      children: [COACH_KENNISBANK_LINK],
     },
     {
       href: "/betalingen",
@@ -67,12 +99,7 @@ export function getNavLinks(
       icon: "🏢",
       title: "Organisatie",
       description: "Geboortedata en lidnummers van alle atleten.",
-    },
-    {
-      href: "/merch",
-      icon: "👕",
-      title: "Merch",
-      description: "Teamkleding en merchandise.",
+      children: [COACH_MERCH_LINK],
     },
     {
       href: "/limitless-data",
@@ -90,16 +117,10 @@ export function getNavLinks(
       description: "Ga terug naar het dashboard.",
     },
     {
-      href: "/programs",
-      icon: "🏋️",
-      title: "Programma's",
-      description: "Bekijk je trainingsprogramma's.",
-    },
-    {
       href: "/data",
       icon: "📈",
-      title: "Voortgang & video's",
-      description: "Statistieken en trainingsvideo's.",
+      title: "Statistieken",
+      description: "Bekijk je trainingsstatistieken.",
     },
     {
       href: "/meet-week",
@@ -119,12 +140,6 @@ export function getNavLinks(
       title: "Chat met coach",
       description: "Stel vragen aan je coach.",
       badge: chatUnreadCount,
-    },
-    {
-      href: "/leaderboard",
-      icon: "🏆",
-      title: "Leaderboard",
-      description: "Bekijk rankings en prestaties.",
     },
   ];
 
@@ -148,14 +163,10 @@ export function getNavLinks(
       "/athletes",
       "/oefeningenbibliotheek",
       "/video-review",
-      "/leaderboard",
       "/meet-week",
     ]);
 
-    return [
-      ...coachLinks.filter((link) => !adminExcluded.has(link.href)),
-      ...adminLinks,
-    ];
+    return [...visibleNavLinks(coachLinks, adminExcluded), ...adminLinks];
   }
 
   return isCoachLikeRole(role) ? coachLinks : athleteLinks;
@@ -169,11 +180,10 @@ export type NavGroup = {
 const COACH_GROUP_MAP: Record<string, NavGroup["label"]> = {
   "/dashboard": "Main",
   "/kennisbank": "Coaching",
-  "/wedstrijd-kalender": "Coaching",
+  "/vereniging": "Coaching",
   "/planning": "Coaching",
   "/meet-week": "Coaching",
   "/data": "Data",
-  "/leaderboard": "Data",
   "/oefeningenbibliotheek": "Data",
   "/video-review": "Data",
   "/video-gallery": "Data",
@@ -233,7 +243,19 @@ export function isActiveNavPath(pathname: string, href: string) {
   }
 
   if (href === "/kennisbank") {
-    return pathname === "/kennisbank" || pathname === "/ai-vragen";
+    return pathname === "/kennisbank" || pathname === "/ai-vragen" || pathname.startsWith("/kennisbank/");
+  }
+
+  // Nested pages keep their own active state. Parent routes stay on their own path.
+  if (href === "/oefeningenbibliotheek") {
+    return (
+      pathname === "/oefeningenbibliotheek" ||
+      pathname.startsWith("/oefeningenbibliotheek/")
+    );
+  }
+
+  if (href === "/organisatie") {
+    return pathname === "/organisatie" || pathname.startsWith("/organisatie/");
   }
 
   if (href === "/data") {
@@ -248,16 +270,8 @@ export function isActiveNavPath(pathname: string, href: string) {
     );
   }
 
-  if (href === "/agenda") {
-    return pathname === "/agenda" || pathname.startsWith("/agenda/");
-  }
-
   if (href === "/meet-week") {
-    return (
-      pathname === "/meet-week" ||
-      pathname === "/wedstrijd-kalender" ||
-      pathname === "/wedstrijd-checklist"
-    );
+    return pathname === "/meet-week" || pathname === "/wedstrijd-checklist";
   }
 
   if (href === "/programs") {
@@ -282,22 +296,61 @@ const PAGE_TITLE_OVERRIDES: Record<string, string> = {
   "/intake": "Intake",
   "/signup": "Account",
   "/login": "Inloggen",
-  "/agenda": "Agenda",
   "/invulscore": "Invulscore",
   "/doelen": "Doelen",
   "/planning": "Planning",
   "/atleten-overzicht": "Atleten overzicht",
   "/athlete-profiles": "Atleten profielen",
   "/organisatie": "Organisatie",
+  "/vereniging": "Vereniging",
   "/coach/subscriptions": "Betalingen",
   "/ai-vragen": "AI-vragen",
   "/statistics": "Statistieken",
   "/raw-data": "Ruwe data",
 };
 
+function findNavLinkByHref(links: NavLink[], href: string): NavLink | undefined {
+  for (const link of links) {
+    if (link.href === href) return link;
+    if (link.children?.length) {
+      const child = findNavLinkByHref(link.children, href);
+      if (child) return child;
+    }
+  }
+
+  return undefined;
+}
+
+function findActiveNavLink(links: NavLink[], pathname: string): NavLink | undefined {
+  for (const link of links) {
+    if (link.children?.length) {
+      const child = findActiveNavLink(link.children, pathname);
+      if (child) return child;
+    }
+    if (isActiveNavPath(pathname, link.href)) return link;
+  }
+
+  return undefined;
+}
+
 export function getPageTitle(pathname: string, role: string) {
   const links = getNavLinks(role);
-  const match = links.find((link) => isActiveNavPath(pathname, link.href));
+
+  if (
+    pathname === "/kennisbank" ||
+    pathname.startsWith("/kennisbank/") ||
+    pathname === "/ai-vragen"
+  ) {
+    const kennisbank = findNavLinkByHref(links, "/kennisbank");
+    if (kennisbank) return kennisbank.title;
+  }
+
+  if (pathname === "/merch" || pathname.startsWith("/merch/")) {
+    const merch = findNavLinkByHref(links, "/merch");
+    if (merch) return merch.title;
+  }
+
+  const match = findActiveNavLink(links, pathname);
   if (match) return match.title;
 
   for (const [prefix, title] of Object.entries(PAGE_TITLE_OVERRIDES)) {

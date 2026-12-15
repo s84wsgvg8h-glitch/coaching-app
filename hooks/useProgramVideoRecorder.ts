@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { FFmpeg } from "@ffmpeg/ffmpeg";
 import { fetchFile } from "@ffmpeg/util";
 import { showAppToast } from "@/lib/appToast";
+import { isNativeCapacitorPlatform } from "@/lib/nativePlatform";
+import { coerceDeviceVideoFile } from "@/lib/nativeVideoFile";
 import {
   type ProgramExercise,
   type VideoRecorderTarget,
@@ -26,6 +28,7 @@ export function useProgramVideoRecorder({
   scrollMobileFieldIntoView,
 }: UseProgramVideoRecorderOptions) {
   const [videoRecorderOpen, setVideoRecorderOpen] = useState(false);
+  const [nativeSourceSheetOpen, setNativeSourceSheetOpen] = useState(false);
   const [videoRecorderTarget, setVideoRecorderTarget] =
     useState<VideoRecorderTarget | null>(null);
   const [cameraFacingMode, setCameraFacingMode] = useState<
@@ -58,6 +61,8 @@ export function useProgramVideoRecorder({
   const recordedChunksRef = useRef<Blob[]>([]);
   const recordingTimerRef = useRef<number | null>(null);
   const ffmpegRef = useRef<FFmpeg | null>(null);
+  const nativePreviewActiveRef = useRef(false);
+  const nativeTargetRef = useRef<VideoRecorderTarget | null>(null);
 
   useEffect(() => {
     if (!videoRecorderOpen) {
@@ -72,6 +77,7 @@ export function useProgramVideoRecorder({
 
   useEffect(() => {
     if (!videoRecorderOpen || recordedVideoUrl) return;
+    if (isNativeCapacitorPlatform()) return;
 
     stopCameraStream();
     void startCameraStream();
@@ -131,14 +137,19 @@ export function useProgramVideoRecorder({
   }
 
   function openVideoRecorder(exercise: ProgramExercise, setNumber: number) {
-    if (!navigator.mediaDevices?.getUserMedia) {
+    const native = isNativeCapacitorPlatform();
+
+    if (!native && !navigator.mediaDevices?.getUserMedia) {
       showAppToast("Je browser ondersteunt opnemen in de app niet.");
       return;
     }
 
     if (recordedVideoUrl) URL.revokeObjectURL(recordedVideoUrl);
 
-    setVideoRecorderTarget({ exercise, setNumber });
+    const target = { exercise, setNumber };
+    nativeTargetRef.current = target;
+    nativePreviewActiveRef.current = false;
+    setVideoRecorderTarget(target);
     setRecordedVideoUrl("");
     setRecordedVideoFile(null);
     setVideoDuration(0);
@@ -153,6 +164,17 @@ export function useProgramVideoRecorder({
     setVideoCaption(getExistingCaption(exercise.id, setNumber));
     setCameraError("");
     setCameraReady(false);
+    setIsRecordingVideo(false);
+    stopRecordingTimer();
+    stopCameraStream();
+
+    if (native) {
+      setVideoRecorderOpen(false);
+      setNativeSourceSheetOpen(true);
+      return;
+    }
+
+    setNativeSourceSheetOpen(false);
     setVideoRecorderOpen(true);
     // iOS Safari requires getUserMedia inside the tap/click handler.
     void startCameraStream();
@@ -164,6 +186,9 @@ export function useProgramVideoRecorder({
     }
 
     stopCameraStream();
+    nativePreviewActiveRef.current = false;
+    nativeTargetRef.current = null;
+    setNativeSourceSheetOpen(false);
     setVideoRecorderOpen(false);
     setVideoRecorderTarget(null);
     setIsRecordingVideo(false);
@@ -223,6 +248,8 @@ export function useProgramVideoRecorder({
   }
 
   async function startCameraStream() {
+    if (isNativeCapacitorPlatform()) return;
+
     setCameraError("");
 
     if (cameraStreamRef.current) {
@@ -332,15 +359,11 @@ export function useProgramVideoRecorder({
     setGalleryOpen(true);
   }
 
-  function chooseGalleryFile(file: File) {
-    if (!file.type.startsWith("video/")) {
-      showAppToast("Kies een video uit je camerarol");
-      return;
-    }
-
+  function applySelectedVideoFile(file: File) {
     if (recordedVideoUrl) URL.revokeObjectURL(recordedVideoUrl);
 
     const url = URL.createObjectURL(file);
+    nativePreviewActiveRef.current = true;
     setRecordedVideoFile(file);
     setRecordedVideoUrl(url);
     setTrimStart(0);
@@ -350,6 +373,45 @@ export function useProgramVideoRecorder({
     setMuteVideoAudio(false);
     stopRecordingTimer();
     setIsRecordingVideo(false);
+    setCameraError("");
+    stopCameraStream();
+    setNativeSourceSheetOpen(false);
+    setVideoRecorderOpen(true);
+  }
+
+  function chooseGalleryFile(file: File) {
+    if (!file.type.startsWith("video/")) {
+      showAppToast("Kies een video uit je camerarol");
+      return;
+    }
+
+    applySelectedVideoFile(file);
+  }
+
+  function acceptNativeVideoFile(file: File) {
+    if (file.size <= 0) return;
+
+    const videoFile = coerceDeviceVideoFile(file);
+    if (!videoFile) {
+      showAppToast("Kies een video");
+      return;
+    }
+
+    if (nativeTargetRef.current) {
+      setVideoRecorderTarget(nativeTargetRef.current);
+    }
+
+    applySelectedVideoFile(videoFile);
+  }
+
+  function dismissNativeSourceSheet() {
+    setNativeSourceSheetOpen(false);
+    if (nativePreviewActiveRef.current) return;
+
+    nativeTargetRef.current = null;
+    setVideoRecorderTarget(null);
+    setVideoCaption("");
+    setCameraError("");
   }
 
   function startVideoRecording() {
@@ -426,6 +488,7 @@ export function useProgramVideoRecorder({
   function resetRecordedVideo() {
     if (recordedVideoUrl) URL.revokeObjectURL(recordedVideoUrl);
 
+    nativePreviewActiveRef.current = false;
     setRecordedVideoUrl("");
     setRecordedVideoFile(null);
     setVideoDuration(0);
@@ -436,6 +499,14 @@ export function useProgramVideoRecorder({
     setGalleryOpen(false);
     setCameraError("");
     setVideoCaption("");
+
+    if (isNativeCapacitorPlatform()) {
+      stopCameraStream();
+      setCameraReady(false);
+      setVideoRecorderOpen(false);
+      setNativeSourceSheetOpen(true);
+      return;
+    }
 
     window.setTimeout(() => {
       if (!videoRecorderOpen) return;
@@ -605,10 +676,11 @@ export function useProgramVideoRecorder({
     const endTime = trimEnd || videoDuration || 0;
     let fileToUpload = recordedVideoFile;
     const skipTrim =
-      typeof window !== "undefined" &&
-      (window.matchMedia("(max-width: 1023px)").matches ||
-        /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
-        "ontouchstart" in window);
+      isNativeCapacitorPlatform() ||
+      (typeof window !== "undefined" &&
+        (window.matchMedia("(max-width: 1023px)").matches ||
+          /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+          "ontouchstart" in window));
 
     try {
       if (!skipTrim) {
@@ -642,6 +714,9 @@ export function useProgramVideoRecorder({
   return {
     openVideoRecorder,
     isOpen: videoRecorderOpen,
+    nativeSourceSheetOpen,
+    dismissNativeSourceSheet,
+    acceptNativeVideoFile,
     videoRecorderTarget,
     recordedVideoUrl,
     cameraVideoRef,

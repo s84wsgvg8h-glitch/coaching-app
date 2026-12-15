@@ -64,8 +64,9 @@ export function useAthleteProgramEntry(
     queryFn: () => fetchAthleteProgramEntry(athleteId, actingUserId),
     enabled: enabled && Boolean(athleteId && actingUserId),
     ...athleteQueryDefaults,
-    staleTime: 0,
-    refetchOnMount: "always",
+    // Keep sessionHref / cached entry usable while a soft background revalidate runs.
+    staleTime: 60_000,
+    refetchOnMount: true,
   });
 }
 

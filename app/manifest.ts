@@ -13,21 +13,21 @@ export default function manifest(): MetadataRoute.Manifest {
     orientation: "portrait-primary",
     icons: [
       {
-        src: "/icons/limitless-icon.svg",
-        sizes: "any",
-        type: "image/svg+xml",
+        src: "/icons/limitless-icon.png",
+        sizes: "1024x1024",
+        type: "image/png",
         purpose: "any",
       },
       {
-        src: "/icons/limitless-icon.svg",
+        src: "/icons/limitless-icon.png",
         sizes: "192x192",
-        type: "image/svg+xml",
+        type: "image/png",
         purpose: "maskable",
       },
       {
-        src: "/icons/limitless-icon.svg",
+        src: "/icons/limitless-icon.png",
         sizes: "512x512",
-        type: "image/svg+xml",
+        type: "image/png",
         purpose: "maskable",
       },
     ],

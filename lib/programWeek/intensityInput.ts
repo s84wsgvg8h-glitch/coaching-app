@@ -24,7 +24,11 @@ export function parseIntensityInput(raw: string): {
   rpe: string;
   percentLoad: string;
 } {
-  const value = raw.trim();
+  let value = raw.trim();
+  if (!value) return { rpe: "", percentLoad: "" };
+
+  // Accept display-style seeds like "rpe 10" / "RPE 8,5".
+  value = value.replace(/^rpe\s+/i, "").trim();
   if (!value) return { rpe: "", percentLoad: "" };
 
   if (value.includes("%")) {

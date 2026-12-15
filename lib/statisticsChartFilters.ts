@@ -7,6 +7,8 @@ export type ChartBlockFilterPreset =
   | "last_4"
   | "last_8"
   | "last_4_weeks"
+  | "last_3_months"
+  | "last_6_months"
   | "last_year"
   | "custom";
 
@@ -33,9 +35,69 @@ export const CHART_BLOCK_FILTER_OPTIONS: Array<{
   { value: "last_4", label: "Laatste 4 blocks" },
   { value: "last_8", label: "Laatste 8 blocks" },
   { value: "last_4_weeks", label: "Laatste 4 weken" },
+  { value: "last_3_months", label: "3 maanden" },
+  { value: "last_6_months", label: "6 maanden" },
   { value: "last_year", label: "Laatste jaar" },
   { value: "custom", label: "Custom range" },
 ];
+
+/** Shared overview / Tracking time-scope presets (above the block list). */
+export const TRACKING_TIME_SCOPE_OPTIONS: Array<{
+  value: "all" | "last_6_months" | "last_3_months";
+  label: string;
+}> = [
+  { value: "all", label: "All time" },
+  { value: "last_6_months", label: "6 maanden" },
+  { value: "last_3_months", label: "3 maanden" },
+];
+
+export const DEFAULT_STATISTICS_PERIOD: StatisticsPeriodFilter = {
+  preset: "all",
+};
+
+/** Select / menu value for a period (presets, single block, or custom range). */
+export function statisticsTimeScopeSelectValue(
+  period: StatisticsPeriodFilter,
+): string {
+  if (period.preset === "custom") {
+    if (period.fromBlockId && period.fromBlockId === period.toBlockId) {
+      return `block:${period.fromBlockId}`;
+    }
+    return "custom";
+  }
+  if (period.preset === "last_3_months" || period.preset === "last_6_months") {
+    return period.preset;
+  }
+  return "all";
+}
+
+export function parseStatisticsTimeScopeValue(
+  value: string,
+): StatisticsPeriodFilter {
+  if (value === "last_3_months" || value === "last_6_months") {
+    return { preset: value };
+  }
+  if (value === "custom") {
+    return { preset: "custom" };
+  }
+  if (value.startsWith("block:")) {
+    const blockId = value.slice("block:".length);
+    return { preset: "custom", fromBlockId: blockId, toBlockId: blockId };
+  }
+  return { preset: "all" };
+}
+
+export function withDefaultCustomBlockRange(
+  period: StatisticsPeriodFilter,
+  blockMetas: BlockMeta[],
+): StatisticsPeriodFilter {
+  if (period.preset !== "custom" || blockMetas.length === 0) return period;
+  return {
+    ...period,
+    fromBlockId: period.fromBlockId || blockMetas[0]?.blockId,
+    toBlockId: period.toBlockId || blockMetas[blockMetas.length - 1]?.blockId,
+  };
+}
 
 export function getBlockMetas(
   rows: Array<{ blockId: string; blockTitle: string; date: string }>,
@@ -132,6 +194,22 @@ export function applyChartBlockFilter<T extends { blockId: string; date: string 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const cutoff = addDays(today.toISOString().slice(0, 10), -28);
+    if (!cutoff) return rows;
+    return rows.filter((row) => row.date >= cutoff);
+  }
+
+  if (preset === "last_3_months") {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const cutoff = addDays(today.toISOString().slice(0, 10), -91);
+    if (!cutoff) return rows;
+    return rows.filter((row) => row.date >= cutoff);
+  }
+
+  if (preset === "last_6_months") {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const cutoff = addDays(today.toISOString().slice(0, 10), -182);
     if (!cutoff) return rows;
     return rows.filter((row) => row.date >= cutoff);
   }

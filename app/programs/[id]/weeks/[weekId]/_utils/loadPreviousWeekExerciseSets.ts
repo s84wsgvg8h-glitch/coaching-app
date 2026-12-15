@@ -34,7 +34,9 @@ async function resolvePreviousWeek(
       .from("program_weeks")
       .select("*")
       .eq("program_block_id", currentBlockId)
-      .eq("week_number", weekNumber - 1)
+      .lt("week_number", weekNumber)
+      .order("week_number", { ascending: false })
+      .limit(1)
       .maybeSingle();
 
     if (error) {
@@ -106,14 +108,24 @@ function matchPreviousExercise(
   currentDay: ProgramDay,
   currentExercise: ProgramExercise,
   exercisesByDay: Record<string, ProgramExercise[]>,
+  preferredDayId?: string | null,
 ) {
   const cleanName = (currentExercise.name || "").trim().toLowerCase();
 
   const sameNameInPreviousWeek = previousExercises.filter(
     (item) => (item.name || "").trim().toLowerCase() === cleanName,
   );
+  const sameNameOnPreferredDay = preferredDayId
+    ? sameNameInPreviousWeek.filter(
+        (item) => item.program_day_id === preferredDayId,
+      )
+    : [];
+  const sameNamePool =
+    sameNameOnPreferredDay.length > 0
+      ? sameNameOnPreferredDay
+      : sameNameInPreviousWeek;
 
-  const previousByExerciseNumber = sameNameInPreviousWeek.find(
+  const previousByExerciseNumber = sameNamePool.find(
     (item) =>
       item.exercise_number != null &&
       item.exercise_number === currentExercise.exercise_number,
@@ -135,12 +147,9 @@ function matchPreviousExercise(
   const occurrenceIndex = sameNameInCurrentDay.findIndex(
     (exercise) => exercise.id === currentExercise.id,
   );
-  const previousByOccurrence =
-    sameNameInPreviousWeek[Math.max(occurrenceIndex, 0)];
+  const previousByOccurrence = sameNamePool[Math.max(occurrenceIndex, 0)];
 
-  return (
-    previousByExerciseNumber ?? previousByOccurrence ?? sameNameInPreviousWeek[0]
-  );
+  return previousByExerciseNumber ?? previousByOccurrence ?? sameNamePool[0];
 }
 
 export async function loadPreviousWeekExerciseSets({
@@ -205,9 +214,7 @@ export async function loadPreviousWeekExerciseSets({
     (item) => item.day_number === currentDay.day_number,
   );
 
-  const dayIds = sameDay
-    ? [sameDay.id]
-    : (previousDays || []).map((item) => item.id);
+  const dayIds = (previousDays || []).map((item) => item.id);
 
   if (dayIds.length === 0) {
     setLoadingPreviousWeekSets(false);
@@ -234,6 +241,7 @@ export async function loadPreviousWeekExerciseSets({
     currentDay,
     currentExercise,
     exercisesByDay,
+    sameDay?.id,
   );
 
   if (!previousExercise) {

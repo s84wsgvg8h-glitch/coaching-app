@@ -10,12 +10,21 @@ export const CHART_MARGIN_DUAL_AXIS = { top: 10, right: 44, left: 0, bottom: 0 }
 export const CHART_GRID = {
   horizontal: true,
   vertical: false,
+  /** Align horizontal lines with YAxis tick values (Recharts 3 default is false). */
+  syncWithTicks: true,
   stroke: "var(--app-border)",
   strokeWidth: 1,
 };
 
-const WEIGHT_STEPS = [10, 15, 20, 25, 30, 40, 50, 60, 75, 100];
+const WEIGHT_STEPS = [5, 10, 15, 20, 25, 30, 40, 50, 60, 75, 100];
 const COUNT_STEPS = [1, 2, 5, 10, 15, 20, 25, 50];
+const BODYWEIGHT_STEPS = [0.5, 1, 2, 2.5, 5, 10];
+/** Fine steps so RPE (~5–9) snaps without collapsing to a weight-style 0–10/±10 range. */
+const RPE_STEPS = [0.5, 1, 1.5, 2, 2.5];
+const RPE_EMPTY_DOMAIN: [number, number] = [0, 10];
+
+/** Fixed horizontal gridline count for all stats Y-axes (min…max inclusive). */
+export const Y_AXIS_TICK_COUNT = 5;
 
 export type WeekAxisPoint = {
   weekKey: string;
@@ -55,26 +64,57 @@ function buildAxisTickIndices(dataLength: number) {
   return ticks;
 }
 
-export function weekAxisProps(data: WeekAxisPoint[]) {
-  const ticks = buildAxisTickIndices(data.length);
-  const spansMultipleBlocks =
-    new Set(data.map((point) => point.blockId).filter(Boolean)).size > 1;
+export function formatWeekAxisTickLabel(
+  point: (WeekAxisPoint & { shortBlockLabel?: string }) | undefined,
+) {
+  if (!point?.weekLabel) return "";
+  const blockNumber = point.shortBlockLabel?.match(/block\s*(\d+)/i)?.[1];
+  if (blockNumber) {
+    return `B${blockNumber}·${point.weekLabel}`;
+  }
+  return point.weekLabel;
+}
 
-  return {
+export type WeekAxisPropsOptions = {
+  /** Hide sparse week tick labels (block bands + external legend carry context). */
+  hideWeekLabels?: boolean;
+};
+
+export function weekAxisProps(
+  data: WeekAxisPoint[],
+  options?: WeekAxisPropsOptions,
+) {
+  const ticks = buildAxisTickIndices(data.length);
+  const useBlockAwareTicks = data.length > 10;
+
+  const base = {
     dataKey: "axisIndex" as const,
     type: "number" as const,
     domain: [0, Math.max(0, data.length - 1)] as [number, number],
-    ticks,
-    tickFormatter: (value: number) => {
-      if (spansMultipleBlocks) {
-        return `W${value + 1}`;
-      }
+    tickLine: false as const,
+    axisLine: false as const,
+  };
 
-      return data[value]?.weekLabel ?? "";
-    },
+  if (options?.hideWeekLabels) {
+    return {
+      ...base,
+      ticks: [] as number[],
+      tick: false as const,
+      tickFormatter: () => "",
+      height: 1,
+    };
+  }
+
+  return {
+    ...base,
+    ticks,
+    tickFormatter: (value: number) =>
+      useBlockAwareTicks
+        ? formatWeekAxisTickLabel(
+            data[value] as WeekAxisPoint & { shortBlockLabel?: string },
+          )
+        : (data[value]?.weekLabel ?? ""),
     tick: { fontSize: 10, fill: "var(--app-text-muted)" },
-    tickLine: false,
-    axisLine: false,
     height: 24,
   };
 }
@@ -97,37 +137,90 @@ export function collectNumericValues(
   return values;
 }
 
-function pickWeightStep(span: number) {
-  const targetTicks = 5;
-  let bestStep = 30;
-  let bestScore = Number.POSITIVE_INFINITY;
+function pickNiceStep(rawStep: number, steps: number[]) {
+  for (const step of steps) {
+    if (step >= rawStep - 1e-9) return step;
+  }
+  return steps[steps.length - 1]!;
+}
 
-  for (const step of WEIGHT_STEPS) {
-    const tickCount = Math.max(2, Math.round(span / step) + 1);
-    const score = Math.abs(tickCount - targetTicks);
+/**
+ * Expand [low, high] to a nice domain with exactly `tickCount` ticks
+ * (tickCount - 1 equal nice steps). Guarantees sibling charts share grid density.
+ */
+export function snapDomainToFixedTicks(
+  low: number,
+  high: number,
+  steps: number[],
+  tickCount = Y_AXIS_TICK_COUNT,
+  options?: { minFloor?: number; maxCeil?: number },
+): [number, number] {
+  const intervals = Math.max(1, tickCount - 1);
+  const span = Math.max(high - low, steps[0] ?? 1);
+  const step = pickNiceStep(span / intervals, steps);
 
-    if (score < bestScore) {
-      bestScore = score;
-      bestStep = step;
+  let domainMax = Math.ceil(high / step) * step;
+  let domainMin = domainMax - step * intervals;
+
+  if (domainMin > low) {
+    domainMin = Math.floor(low / step) * step;
+    domainMax = domainMin + step * intervals;
+  }
+
+  if (domainMax < high) {
+    domainMax = Math.ceil(high / step) * step;
+    domainMin = domainMax - step * intervals;
+  }
+
+  if (options?.minFloor !== undefined && domainMin < options.minFloor) {
+    domainMin = options.minFloor;
+    domainMax = domainMin + step * intervals;
+    if (domainMax < high) {
+      domainMax = Math.ceil(high / step) * step;
+      // Keep fixed interval count even when floor clamps the bottom.
+      domainMin = domainMax - step * intervals;
+      if (domainMin < options.minFloor) {
+        domainMin = options.minFloor;
+        domainMax = domainMin + step * intervals;
+      }
     }
   }
 
-  return bestStep;
+  if (options?.maxCeil !== undefined && domainMax > options.maxCeil) {
+    domainMax = options.maxCeil;
+    domainMin = domainMax - step * intervals;
+  }
+
+  if (domainMax <= domainMin) {
+    return [domainMin, domainMin + step * intervals];
+  }
+
+  return [
+    Math.round(domainMin * 1000) / 1000,
+    Math.round(domainMax * 1000) / 1000,
+  ];
 }
 
 export function computeWeightAxisDomain(
   values: number[],
-  options?: { minFloor?: number; maxCeil?: number; padRatio?: number },
+  options?: {
+    minFloor?: number;
+    maxCeil?: number;
+    padRatio?: number;
+    steps?: number[];
+  },
 ): [number, number] {
   const padRatio = options?.padRatio ?? 0.1;
+  const steps = options?.steps ?? WEIGHT_STEPS;
 
   if (values.length === 0) {
-    return [options?.minFloor ?? 0, options?.maxCeil ?? 100];
+    const floor = options?.minFloor ?? 0;
+    return [floor, floor + (steps[2] ?? steps[0] ?? 20) * (Y_AXIS_TICK_COUNT - 1)];
   }
 
   const min = Math.min(...values);
   const max = Math.max(...values);
-  const span = max - min || Math.max(max * 0.12, 10);
+  const span = max - min || Math.max(Math.abs(max) * 0.12, 10);
   const pad = span * padRatio;
 
   let low = min - pad;
@@ -141,34 +234,74 @@ export function computeWeightAxisDomain(
     high = Math.min(options.maxCeil, high);
   }
 
-  const step = pickWeightStep(high - low);
-  let domainMin = Math.floor(low / step) * step;
-  let domainMax = Math.ceil(high / step) * step;
-
-  if (domainMax <= domainMin) {
-    domainMax = domainMin + step;
-  }
-
-  if (options?.minFloor !== undefined) {
-    domainMin = Math.max(options.minFloor, domainMin);
-  }
-
-  if (options?.maxCeil !== undefined) {
-    domainMax = Math.min(options.maxCeil, domainMax);
-  }
-
-  return [domainMin, domainMax];
+  return snapDomainToFixedTicks(low, high, steps, Y_AXIS_TICK_COUNT, {
+    minFloor: options?.minFloor,
+    maxCeil: options?.maxCeil,
+  });
 }
 
-export function buildAxisTicks(domain: [number, number], step?: number) {
-  const [min, max] = domain;
-  const resolvedStep = step ?? pickWeightStep(max - min);
-  const ticks: number[] = [];
+export function computeBodyweightAxisDomain(
+  values: number[],
+  options?: { padRatio?: number },
+) {
+  return computeWeightAxisDomain(values, {
+    padRatio: options?.padRatio ?? 0.05,
+    steps: BODYWEIGHT_STEPS,
+  });
+}
 
-  for (let value = min; value <= max + 0.001; value += resolvedStep) {
-    ticks.push(Math.round(value));
+/**
+ * RPE Y-domain fitted to avg/peak series (nulls ignored via collectNumericValues).
+ * Empty data → [0, 10]. Otherwise pad + snap to 5 ticks; do not force full 0–10.
+ */
+export function computeRpeAxisDomain(
+  values: number[],
+  options?: { padRatio?: number },
+): [number, number] {
+  if (values.length === 0) {
+    return [...RPE_EMPTY_DOMAIN];
   }
 
+  return computeWeightAxisDomain(values, {
+    padRatio: options?.padRatio ?? 0.12,
+    steps: RPE_STEPS,
+    // Soft floor only — RPE is never negative; avoids mid-chart zero from coarse steps.
+    minFloor: 0,
+  });
+}
+
+export function rpeYAxisProps(domain: [number, number]) {
+  const ticks = buildAxisTicks(domain);
+  const step = ticks.length > 1 ? Math.abs(ticks[1]! - ticks[0]!) : 1;
+
+  return {
+    width: 36,
+    domain,
+    ticks,
+    allowDecimals: step < 1 || !Number.isInteger(step),
+    tick: { fontSize: 10, fill: "var(--app-text-muted)" },
+    axisLine: false,
+    tickLine: false,
+  };
+}
+
+/** Always returns exactly `tickCount` values from domain min → max. */
+export function buildAxisTicks(
+  domain: [number, number],
+  tickCount = Y_AXIS_TICK_COUNT,
+) {
+  const [min, max] = domain;
+  const intervals = Math.max(1, tickCount - 1);
+  const step = (max - min) / intervals;
+  const ticks: number[] = [];
+
+  for (let index = 0; index < tickCount; index++) {
+    const value = min + step * index;
+    ticks.push(Math.round(value * 1000) / 1000);
+  }
+
+  ticks[0] = min;
+  ticks[tickCount - 1] = max;
   return ticks;
 }
 
@@ -223,6 +356,8 @@ export function StatisticsChartTooltip({
       value: String(entry.value),
     }));
 
+  if (rows.length === 0) return null;
+
   return (
     <div className="rounded-xl border border-app-border bg-app-surface-elevated px-3 py-2 shadow-[0_12px_32px_rgba(0,0,0,0.35)]">
       <p className="text-xs font-semibold text-app-text">
@@ -244,56 +379,143 @@ export function StatisticsChartTooltip({
   );
 }
 
+/** Shared Line props — no mount/update animation (instant jump on filter change). */
 export const LINE_PROPS = {
   type: "monotone" as const,
   dot: false,
   activeDot: { r: 4, strokeWidth: 0 },
   connectNulls: true,
   strokeWidth: 2,
+  isAnimationActive: false,
+  animationDuration: 0,
+} as const;
+
+/** Shared Bar props — same instant behavior as lines. */
+export const BAR_PROPS = {
+  isAnimationActive: false,
+  animationDuration: 0,
+} as const;
+
+/** Shared Tooltip props so hover values stay visible (not clipped / empty). */
+export const E1RM_TOOLTIP_PROPS = {
+  filterNull: true,
+  isAnimationActive: false,
+  allowEscapeViewBox: { x: true, y: true } as const,
+  wrapperStyle: { zIndex: 30, outline: "none" } as const,
+  cursor: { stroke: "var(--app-text-muted)", strokeWidth: 1, strokeDasharray: "4 4" },
 };
 
-export function computeCountAxisDomain(values: number[]): [number, number] {
-  if (values.length === 0) return [0, 5];
+const ACTIVE_VALUE_LABEL_HEIGHT = 22;
 
-  const max = Math.max(...values);
-  const step = pickCountStep(max);
-  const paddedMax = max + step * 0.2;
-  const domainMax = Math.max(step, Math.ceil(paddedMax / step) * step);
+/**
+ * Hover active-dot with the numeric value beside the point.
+ * Used so every non-null step shows data next to the bullet (not only some weeks).
+ */
+export function renderActiveValueDot({
+  cx,
+  cy,
+  value,
+  color,
+  suffix = "kg",
+}: {
+  cx?: number;
+  cy?: number;
+  value?: number | string | null;
+  color?: string;
+  suffix?: string;
+}) {
+  if (cx === undefined || cy === undefined) return null;
+
+  const numeric =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim() !== ""
+        ? Number(value)
+        : NaN;
+  if (!Number.isFinite(numeric)) return null;
+
+  const rounded = Math.round(numeric * 10) / 10;
+  const label = suffix ? `${rounded} ${suffix}` : String(rounded);
+  const boxW = Math.max(48, 12 + label.length * 6.5);
+  const gap = 10;
+  // Prefer right of the point; flip left when near the right edge of a typical card.
+  const placeLeft = cx > 260;
+  const x = placeLeft ? cx - gap - boxW : cx + gap;
+  const y = cy - ACTIVE_VALUE_LABEL_HEIGHT / 2;
+
+  return (
+    <g style={{ pointerEvents: "none" }}>
+      <circle
+        cx={cx}
+        cy={cy}
+        r={5}
+        fill={color || "var(--app-accent)"}
+        stroke="var(--app-surface-elevated)"
+        strokeWidth={2}
+      />
+      <foreignObject x={x} y={y} width={boxW} height={ACTIVE_VALUE_LABEL_HEIGHT}>
+        <div className="flex h-full w-full items-center justify-center rounded-md border border-app-border bg-app-surface-elevated px-1.5 text-[10px] font-semibold leading-none text-app-text shadow-[0_8px_20px_rgba(0,0,0,0.35)]">
+          <span className="whitespace-nowrap">{label}</span>
+        </div>
+      </foreignObject>
+    </g>
+  );
+}
+
+export function createE1rmActiveDot(color: string, suffix = "kg") {
+  return function E1rmActiveDot(props: {
+    cx?: number;
+    cy?: number;
+    value?: unknown;
+    dataKey?: unknown;
+    payload?: Record<string, unknown>;
+  }) {
+    const key =
+      typeof props.dataKey === "string" || typeof props.dataKey === "number"
+        ? String(props.dataKey)
+        : "value";
+    const fromPayload = props.payload?.[key];
+    const direct = props.value;
+    const value =
+      typeof direct === "number" || typeof direct === "string"
+        ? direct
+        : typeof fromPayload === "number" || typeof fromPayload === "string"
+          ? fromPayload
+          : null;
+
+    return renderActiveValueDot({
+      cx: props.cx,
+      cy: props.cy,
+      value,
+      color,
+      suffix,
+    });
+  };
+}
+
+export function computeCountAxisDomain(values: number[]): [number, number] {
+  if (values.length === 0) {
+    return [0, COUNT_STEPS[0]! * (Y_AXIS_TICK_COUNT - 1)];
+  }
+
+  const max = Math.max(0, ...values);
+  const paddedMax = max * 1.08 || COUNT_STEPS[0]!;
+  const [, domainMax] = snapDomainToFixedTicks(
+    0,
+    paddedMax,
+    COUNT_STEPS,
+    Y_AXIS_TICK_COUNT,
+    { minFloor: 0 },
+  );
 
   return [0, domainMax];
 }
 
-function pickCountStep(max: number) {
-  if (max <= 0) return 1;
-
-  let bestStep = 1;
-  let bestScore = Number.POSITIVE_INFINITY;
-
-  for (const step of COUNT_STEPS) {
-    const tickCount = Math.max(2, Math.round(max / step) + 1);
-    const score = Math.abs(tickCount - 4);
-    if (score < bestScore) {
-      bestScore = score;
-      bestStep = step;
-    }
-  }
-
-  return bestStep;
-}
-
 export function countYAxisProps(domain: [number, number]) {
-  const [min, max] = domain;
-  const step = pickCountStep(max);
-  const ticks: number[] = [];
-
-  for (let value = min; value <= max + 0.001; value += step) {
-    ticks.push(Math.round(value));
-  }
-
   return {
     width: 44,
     domain,
-    ticks,
+    ticks: buildAxisTicks(domain),
     allowDecimals: false,
     tick: { fontSize: 10, fill: "var(--app-text-muted)" },
     axisLine: false,
@@ -359,14 +581,8 @@ export function BlockDividers({
 }
 
 export function bodyweightYAxisProps(domain: [number, number]) {
-  const [min, max] = domain;
-  const span = max - min;
-  const step = span <= 8 ? 1 : span <= 16 ? 2 : span <= 40 ? 5 : 10;
-  const ticks: number[] = [];
-
-  for (let value = min; value <= max + 0.001; value += step) {
-    ticks.push(Math.round(value * 10) / 10);
-  }
+  const ticks = buildAxisTicks(domain);
+  const step = ticks.length > 1 ? Math.abs(ticks[1]! - ticks[0]!) : 1;
 
   return {
     width: 44,
@@ -389,4 +605,51 @@ export function scoreYAxisProps(domain: [number, number] = [0, 100]) {
     axisLine: false,
     tickLine: false,
   };
+}
+
+/** Extra right inset so peak PR badges near the last week stay fully visible. */
+export const CHART_MARGIN_WITH_PR = {
+  ...CHART_MARGIN,
+  top: 28,
+  right: 36,
+} as const;
+
+export const CHART_MARGIN_DUAL_AXIS_WITH_PR = {
+  ...CHART_MARGIN_DUAL_AXIS,
+  top: 28,
+  right: Math.max(CHART_MARGIN_DUAL_AXIS.right, 36),
+} as const;
+
+const PR_BADGE_WIDTH = 64;
+const PR_BADGE_HEIGHT = 26;
+
+/**
+ * Peak e1RM badge centered horizontally above the peak dot.
+ * Top/right chart margins (CHART_MARGIN_WITH_PR) leave room so early/late peaks
+ * are not clipped by Recharts’ plot clipPath.
+ */
+export function renderE1rmPrBadge({
+  cx,
+  cy,
+  value,
+  color,
+}: {
+  cx: number;
+  cy: number;
+  value: number;
+  color: string;
+}) {
+  const x = cx - PR_BADGE_WIDTH / 2;
+  const y = cy - PR_BADGE_HEIGHT - 10;
+
+  return (
+    <g style={{ pointerEvents: "none" }}>
+      <circle cx={cx} cy={cy} r={4} fill={color} />
+      <foreignObject x={x} y={y} width={PR_BADGE_WIDTH} height={PR_BADGE_HEIGHT}>
+        <div className="flex h-full w-full items-center justify-center rounded-full border border-app-border bg-app-surface-elevated px-2 text-[10px] font-semibold leading-none text-app-text shadow-[0_8px_24px_rgba(0,0,0,0.3)]">
+          <span className="whitespace-nowrap">🏆 {value}</span>
+        </div>
+      </foreignObject>
+    </g>
+  );
 }

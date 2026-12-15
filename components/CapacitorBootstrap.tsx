@@ -101,16 +101,32 @@ export default function CapacitorBootstrap() {
         openDeepLink(launch.url);
       }
 
+      const syncHealthSteps = async () => {
+        try {
+          const { supabase } = await import("@/lib/supabaseClient");
+          const { data } = await supabase.auth.getSession();
+          const userId = data.session?.user?.id ?? null;
+          const { maybeSyncAppleHealthOnResume } = await import(
+            "@/lib/appleHealth"
+          );
+          await maybeSyncAppleHealthOnResume(userId);
+        } catch {
+          // Health sync is best-effort on resume
+        }
+      };
+
       listeners.push(
         await App.addListener("appStateChange", ({ isActive }) => {
           if (isActive) {
             void SplashScreen.hide();
             void refreshNativeAppIfStale();
+            void syncHealthSteps();
           }
         }),
       );
 
       await refreshNativeAppIfStale();
+      void syncHealthSteps();
 
       listeners.push(
         await PushNotifications.addListener(

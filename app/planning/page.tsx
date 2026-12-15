@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import AppShell from "@/components/AppShell";
+import { useAuth } from "@/components/AuthProvider";
 import { PageContainer, PageHeader, Panel } from "@/components/ui/design-system";
 import ProgramPlanningCalendar from "@/components/planning/ProgramPlanningCalendar";
 import { supabase } from "@/lib/supabaseClient";
@@ -11,6 +12,7 @@ import { isCoachLikeRole } from "@/lib/authRoles";
 function PlanningPageContent() {
   const searchParams = useSearchParams();
   const athleteQuery = searchParams.get("athlete");
+  const { userId: authUserId, role: authRole, loading: authLoading } = useAuth();
   const [loading, setLoading] = useState(true);
   const [role, setRole] = useState("");
   const [userId, setUserId] = useState("");
@@ -21,26 +23,19 @@ function PlanningPageContent() {
 
   useEffect(() => {
     document.title = "Planning";
+  }, []);
 
-    async function init() {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+  useEffect(() => {
+    if (authLoading) return;
+    if (!authUserId) {
+      window.location.href = "/login";
+      return;
+    }
 
-      if (!user) {
-        window.location.href = "/login";
-        return;
-      }
+    let cancelled = false;
 
-      setUserId(user.id);
-
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", user.id)
-        .single();
-
-      const userRole = profile?.role || "";
+    async function init(viewerId: string, userRole: string) {
+      setUserId(viewerId);
       setRole(userRole);
 
       if (isCoachLikeRole(userRole)) {
@@ -51,10 +46,11 @@ function PlanningPageContent() {
           .order("full_name", { ascending: true });
 
         if (userRole === "coach") {
-          query = query.eq("coach_id", user.id);
+          query = query.eq("coach_id", viewerId);
         }
 
         const { data } = await query;
+        if (cancelled) return;
         const rows = data || [];
         setAthletes(rows);
         const initial =
@@ -63,14 +59,17 @@ function PlanningPageContent() {
             : rows[0]?.id || "";
         setSelectedAthleteId(initial);
       } else {
-        setSelectedAthleteId(user.id);
+        setSelectedAthleteId(viewerId);
       }
 
       setLoading(false);
     }
 
-    void init();
-  }, [athleteQuery]);
+    void init(authUserId, authRole);
+    return () => {
+      cancelled = true;
+    };
+  }, [athleteQuery, authLoading, authRole, authUserId]);
 
   const selectedAthlete = athletes.find(
     (athlete) => athlete.id === selectedAthleteId,

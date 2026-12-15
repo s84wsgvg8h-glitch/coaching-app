@@ -1,18 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/components/AuthProvider";
 import { isCoachLikeRole } from "@/lib/authRoles";
 import {
   buildCommandItems,
   filterCommandItems,
   loadCommandPaletteData,
-  type CommandAthleteDetail,
   type CommandItem,
-  type CommandProgramRow,
 } from "@/lib/commandPaletteSearch";
 import { prefetchCoachAthleteProgramEntries } from "@/hooks/useAthleteProgramEntry";
+import { queryKeys } from "@/lib/queryKeys";
+import { athleteQueryDefaults } from "@/lib/queryOptions";
 
 type UseCommandPaletteSearchOptions = {
   enabled?: boolean;
@@ -23,49 +23,31 @@ export function useCommandPaletteSearch({
 }: UseCommandPaletteSearchOptions = {}) {
   const { role, userId } = useAuth();
   const queryClient = useQueryClient();
-  const [athletes, setAthletes] = useState<
-    Array<{ id: string; full_name: string | null }>
-  >([]);
-  const [athleteDetails, setAthleteDetails] = useState<CommandAthleteDetail[]>([]);
-  const [programs, setPrograms] = useState<CommandProgramRow[]>([]);
-  const [athleteProgramHref, setAthleteProgramHref] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+
+  const query = useQuery({
+    queryKey: queryKeys.commandPalette(userId, role),
+    queryFn: () => loadCommandPaletteData(userId, role),
+    enabled: enabled && Boolean(userId && role),
+    ...athleteQueryDefaults,
+  });
 
   useEffect(() => {
-    if (!enabled || !userId) {
-      setAthletes([]);
-      setAthleteDetails([]);
-      setPrograms([]);
-      setAthleteProgramHref(null);
-      setLoading(false);
-      return;
-    }
+    if (!enabled || !query.data || !userId) return;
+    if (!isCoachLikeRole(role) || query.data.athletes.length === 0) return;
 
-    let cancelled = false;
-    setLoading(true);
+    // Prefetch program entry links only after the user opened/focused search.
+    void prefetchCoachAthleteProgramEntries(
+      queryClient,
+      userId,
+      query.data.athletes.map((athlete) => athlete.id),
+      Math.min(query.data.athletes.length, 8),
+    );
+  }, [enabled, query.data, queryClient, role, userId]);
 
-    void loadCommandPaletteData(userId, role).then((data) => {
-      if (cancelled) return;
-      setAthletes(data.athletes);
-      setAthleteDetails(data.athleteDetails);
-      setPrograms(data.programs);
-      setAthleteProgramHref(data.athleteProgramHref);
-      setLoading(false);
-
-      if (isCoachLikeRole(role) && data.athletes.length > 0) {
-        void prefetchCoachAthleteProgramEntries(
-          queryClient,
-          userId,
-          data.athletes.map((athlete) => athlete.id),
-          data.athletes.length,
-        );
-      }
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [enabled, queryClient, role, userId]);
+  const athletes = query.data?.athletes ?? [];
+  const athleteDetails = query.data?.athleteDetails ?? [];
+  const programs = query.data?.programs ?? [];
+  const athleteProgramHref = query.data?.athleteProgramHref ?? null;
 
   const items = useMemo(
     () => buildCommandItems(role, athletes, programs, athleteProgramHref),
@@ -77,7 +59,13 @@ export function useCommandPaletteSearch({
     [athleteDetails],
   );
 
-  return { items, athleteDetails, athleteDetailsById, loading, role };
+  return {
+    items,
+    athleteDetails,
+    athleteDetailsById,
+    loading: query.isLoading && enabled,
+    role,
+  };
 }
 
 export function useFilteredCommandItems(items: CommandItem[], query: string) {

@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { loadCoachDashboardData } from "@/lib/coachDashboardLoader";
-import { COACH_TODOS_CHANGED_EVENT, refreshCoachAutoTodos } from "@/lib/coachTodos";
+import { COACH_TODOS_CHANGED_EVENT } from "@/lib/coachTodos";
 import { CHAT_UNREAD_CHANGED_EVENT } from "@/lib/chatUnread";
 import { processDueBroadcasts } from "@/lib/scheduledBroadcasts";
 import { schedulePeriodizationAlertDetection } from "@/lib/periodizationAlertScheduler";
@@ -46,7 +46,6 @@ export function useCoachDashboardData(
   useEffect(() => {
     if (!enabled || !userId || !role || !query.isSuccess) return;
 
-    void refreshCoachAutoTodos(userId, role === "admin");
     void processDueBroadcasts(userId);
     schedulePeriodizationAlertDetection(userId, role);
   }, [enabled, query.isSuccess, role, userId]);

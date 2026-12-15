@@ -1,11 +1,14 @@
 import type { ChatMessage } from "@/lib/chatUtils";
 import {
+  CHAT_INITIAL_MESSAGE_LIMIT,
   loadDirectMessagesRecent,
   loadGroupMessagesRecent,
 } from "@/lib/chatMessageLoader";
 
 const messageCache = new Map<string, ChatMessage[]>();
 const inflightPrefetches = new Map<string, Promise<ChatMessage[]>>();
+/** Conversations whose cached messages already reach the start of the thread. */
+const completeHistoryKeys = new Set<string>();
 
 export function getDirectChatCacheKey(userId: string, peerUserId: string) {
   return `direct:${userId}:${peerUserId}`;
@@ -21,6 +24,25 @@ export function getCachedChatMessages(key: string) {
 
 export function setCachedChatMessages(key: string, messages: ChatMessage[]) {
   messageCache.set(key, messages);
+}
+
+/** True when no older messages exist on the server for this cached thread. */
+export function isChatHistoryComplete(key: string) {
+  return completeHistoryKeys.has(key);
+}
+
+export function setChatHistoryComplete(key: string, complete: boolean) {
+  if (complete) {
+    completeHistoryKeys.add(key);
+  } else {
+    completeHistoryKeys.delete(key);
+  }
+}
+
+/** Store a fresh "recent messages" load and remember whether older pages exist. */
+function storeRecentChatMessages(key: string, messages: ChatMessage[]) {
+  messageCache.set(key, messages);
+  setChatHistoryComplete(key, messages.length < CHAT_INITIAL_MESSAGE_LIMIT);
 }
 
 export function appendCachedChatMessage(key: string, message: ChatMessage) {
@@ -74,7 +96,7 @@ export function prefetchChatMessages(
   inflightPrefetches.set(key, promise);
   void promise
     .then((messages) => {
-      messageCache.set(key, messages);
+      storeRecentChatMessages(key, messages);
     })
     .finally(() => {
       inflightPrefetches.delete(key);
@@ -89,7 +111,7 @@ export async function resolveChatMessages(
   if (inflight) {
     try {
       const messages = await inflight;
-      messageCache.set(key, messages);
+      storeRecentChatMessages(key, messages);
       return messages;
     } catch {
       // Fall through to a fresh load.
@@ -100,6 +122,6 @@ export async function resolveChatMessages(
   if (cached?.length) return cached;
 
   const messages = await loader();
-  messageCache.set(key, messages);
+  storeRecentChatMessages(key, messages);
   return messages;
 }

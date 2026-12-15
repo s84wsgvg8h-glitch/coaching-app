@@ -3,7 +3,6 @@ const HIDE_MOBILE_TOP_BAR_EXACT_PATHS: string[] = [];
 
 /** Athlete dashboard quick-link routes — no mobile top bar (back + profile). */
 const HIDE_MOBILE_TOP_BAR_PATHS = [
-  "/leaderboard",
   "/statistics",
   "/merch",
   "/meet-week",

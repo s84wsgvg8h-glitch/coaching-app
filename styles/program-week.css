@@ -683,31 +683,27 @@ html.dark .program-week-shell select {
   }
 
   .athlete-program-days-grid {
-    --athlete-day-card-width: min(300px, calc(100cqw - 3.5rem));
+    --athlete-day-card-width: 100%;
     margin-inline: 0;
     align-items: start;
     overflow-x: auto;
     overflow-y: visible;
     padding-bottom: 6px;
-    padding-inline: calc((100cqw - var(--athlete-day-card-width)) / 2);
-    scroll-padding-inline: calc((100cqw - var(--athlete-day-card-width)) / 2);
+    padding-inline: 0;
+    scroll-padding-inline: 0;
     scroll-snap-type: x mandatory;
+    overscroll-behavior-x: contain;
   }
 
   .athlete-program-day-column {
-    flex: 0 0 var(--athlete-day-card-width);
-    min-width: var(--athlete-day-card-width);
-    max-width: var(--athlete-day-card-width);
     overflow: visible;
-    scroll-snap-align: center;
-    scroll-snap-stop: always;
     scroll-margin-top: 0;
   }
 
-  .athlete-program-days-grid:has(.athlete-program-day-column:only-child) {
+  .athlete-program-days-grid:has(.athlete-program-day-slide:only-child) {
     overflow-x: auto;
-    padding-inline: calc((100cqw - var(--athlete-day-card-width)) / 2);
-    scroll-padding-inline: calc((100cqw - var(--athlete-day-card-width)) / 2);
+    padding-inline: 0;
+    scroll-padding-inline: 0;
   }
 
   .athlete-program-shell--fill-open .mobile-page-shell__header--program-week {
@@ -889,38 +885,131 @@ html.dark .program-week-shell select {
   display: none;
 }
 
-.athlete-program-day-column {
+.athlete-program-day-dots {
+  display: none;
+}
+
+.athlete-program-day-slide {
   display: flex;
   flex: 0 0 min(320px, calc(100vw - 2.5rem));
   min-width: 280px;
   max-width: 340px;
+  flex-direction: column;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+
+.athlete-program-day-column {
+  display: flex;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
   flex-direction: column;
   gap: 8px;
   padding: 10px;
   border-radius: 16px;
   border: 1px solid var(--app-surface-hover);
   background: rgba(255, 255, 255, 0.015);
-  scroll-snap-align: start;
-  scroll-snap-stop: always;
 }
 
 @media (max-width: 1023px) {
   .athlete-program-days-grid {
-    /* Card is 2.5rem narrower than viewport (1.25rem each side).
-       Gap reduced to 8px so ~12px of the adjacent card stays visible. */
-    --athlete-day-card-width: calc(100cqw - 2.5rem);
-    gap: 8px;
+    /* One day fills the scroller. The 12px inset lives on the slide,
+       so the next day starts exactly off-screen. */
+    --athlete-day-card-width: 100%;
+    gap: 0;
     margin-inline: 0;
-    padding-inline: calc((100cqw - var(--athlete-day-card-width)) / 2);
-    scroll-padding-inline: calc((100cqw - var(--athlete-day-card-width)) / 2);
+    padding-inline: 0;
+    scroll-padding-inline: 0;
     scroll-snap-type: x mandatory;
+    overscroll-behavior-x: contain;
+  }
+
+  .athlete-program-day-slide {
+    flex: 0 0 100%;
+    width: 100%;
+    min-width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    padding-inline: 12px;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+    scroll-margin: 0;
   }
 
   .athlete-program-day-column {
-    flex: 0 0 var(--athlete-day-card-width);
-    min-width: var(--athlete-day-card-width);
-    max-width: var(--athlete-day-card-width);
-    scroll-snap-align: center;
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    scroll-snap-align: none;
+    scroll-snap-stop: normal;
+    scroll-margin: 0;
+  }
+
+  .athlete-program-day-dots {
+    display: flex;
+    align-items: center;
+    justify-content: safe center;
+    gap: 0;
+    min-height: 44px;
+    margin: 0 0 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .athlete-program-day-dots::-webkit-scrollbar {
+    display: none;
+  }
+
+  .athlete-program-day-dot-btn {
+    display: inline-flex;
+    flex: 0 0 44px;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .athlete-program-day-dot-btn:focus-visible {
+    outline: 2px solid rgba(147, 197, 253, 0.75);
+    outline-offset: 1px;
+  }
+
+  .athlete-program-day-dot {
+    display: block;
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.34);
+    transition:
+      width 0.18s ease,
+      height 0.18s ease,
+      background 0.18s ease;
+  }
+
+  .athlete-program-day-dot-btn.is-active .athlete-program-day-dot {
+    width: 8px;
+    height: 8px;
+    background: #dbeafe;
+  }
+
+  html:not(.dark) .athlete-program-day-dot {
+    background: rgba(15, 23, 42, 0.28);
+  }
+
+  html:not(.dark) .athlete-program-day-dot-btn.is-active .athlete-program-day-dot {
+    background: #2563eb;
   }
 }
 
@@ -953,15 +1042,34 @@ html.dark .program-week-shell select {
 }
 
 .athlete-program-add-icon {
-  border-color: rgba(59, 130, 246, 0.28);
-  background: rgba(59, 130, 246, 0.12);
   color: #93c5fd;
 }
 
 .athlete-program-add-icon:hover {
-  background: rgba(59, 130, 246, 0.2);
-  border-color: rgba(59, 130, 246, 0.4);
   color: #bfdbfe;
+}
+
+.athlete-program-add-exercise {
+  display: flex;
+  width: 44px;
+  height: 44px;
+  margin: 8px auto 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  border: 1px dashed rgba(147, 197, 253, 0.4);
+  background: rgba(59, 130, 246, 0.08);
+  color: #bfdbfe;
+}
+
+.athlete-program-add-exercise:active {
+  background: rgba(59, 130, 246, 0.16);
+}
+
+html:not(.dark) .athlete-program-add-exercise {
+  border-color: rgba(37, 99, 235, 0.35);
+  background: rgba(37, 99, 235, 0.06);
+  color: #1d4ed8;
 }
 
 .athlete-program-checkin {
@@ -987,30 +1095,25 @@ html.dark .program-week-shell select {
   height: 26px;
   width: 26px;
   flex-shrink: 0;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: var(--app-surface-muted);
+  border: none;
+  border-radius: 0;
+  background: transparent;
   color: var(--app-text-muted);
-  transition:
-    background 0.15s ease,
-    border-color 0.15s ease,
-    color 0.15s ease;
+  transition: color 0.15s ease;
 }
 
 .athlete-program-note-icon:hover {
-  background: rgba(255, 255, 255, 0.07);
+  background: transparent;
   color: var(--app-text);
 }
 
 .athlete-program-note-icon.is-open {
-  background: rgba(59, 130, 246, 0.16);
-  border-color: rgba(59, 130, 246, 0.3);
+  background: transparent;
   color: #93c5fd;
 }
 
 .athlete-program-note-icon.has-note {
-  background: rgba(245, 158, 11, 0.14);
-  border-color: rgba(245, 158, 11, 0.28);
+  background: transparent;
   color: #fbbf24;
 }
 
@@ -1025,8 +1128,16 @@ html.dark .program-week-shell select {
   margin-bottom: 4px;
   font-size: 10px;
   font-weight: 700;
+  text-align: center;
   text-transform: uppercase;
   color: var(--app-text-muted);
+}
+
+.athlete-program-checkin-grid > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: stretch;
 }
 
 .athlete-program-checkin-bw {
@@ -1038,6 +1149,7 @@ html.dark .program-week-shell select {
   padding: 0 8px;
   font-size: 12px;
   font-weight: 700;
+  text-align: center;
   color: var(--app-text);
   outline: none;
 }
@@ -1107,7 +1219,12 @@ html.dark .program-week-shell select {
   border: 1px solid var(--app-surface-hover);
   background: var(--app-surface);
   padding: 10px;
+  cursor: pointer;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.athlete-program-exercise:hover {
+  border-color: rgba(148, 163, 184, 0.35);
 }
 
 .athlete-program-exercise.is-selected {
@@ -1123,8 +1240,10 @@ html.dark .program-week-shell select {
 
 .athlete-program-exercise-play {
   display: flex;
-  height: 40px;
-  width: 40px;
+  height: 44px;
+  width: 44px;
+  min-height: 44px;
+  min-width: 44px;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
@@ -1132,30 +1251,38 @@ html.dark .program-week-shell select {
   border: 1px solid var(--app-surface-hover);
   background: var(--app-surface-muted);
   color: #93c5fd;
+  cursor: pointer;
 }
 
 .athlete-program-exercise-play.is-disabled {
   opacity: 0.45;
+  pointer-events: none;
 }
 
 .athlete-program-exercise-main {
   min-width: 0;
   flex: 1;
   text-align: left;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
 }
 
 .athlete-program-exercise-delete {
   display: flex;
-  height: 22px;
-  width: 22px;
+  height: 44px;
+  width: 44px;
+  min-height: 44px;
+  min-width: 44px;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
   align-self: center;
-  border-radius: 6px;
+  border-radius: 10px;
   border: 1px solid rgba(248, 113, 113, 0.28);
   background: rgba(248, 113, 113, 0.08);
   color: #fca5a5;
+  cursor: pointer;
   transition:
     background 0.15s ease,
     border-color 0.15s ease,
@@ -1406,13 +1533,17 @@ html.dark .program-week-shell select {
   }
 
   .athlete-program-exercise-play {
-    width: 32px;
-    min-width: 32px;
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
   }
 
-  .athlete-program-day-column {
+  .athlete-program-day-column,
+  .athlete-program-day-slide {
     scroll-margin-top: 0;
-    scroll-margin-left: 0.75rem;
+    scroll-margin-left: 0;
+    scroll-margin-inline: 0;
   }
 
   .athlete-exercise-panel .athlete-set-row-grid {
@@ -1421,8 +1552,7 @@ html.dark .program-week-shell select {
     max-width: 100%;
     min-width: 0;
     grid-template-columns:
-      34px minmax(0, 0.72fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.9fr)
-      30px;
+      34px minmax(0, 0.72fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.9fr);
     gap: 4px;
     padding-bottom: 0;
   }
@@ -1432,18 +1562,12 @@ html.dark .program-week-shell select {
     max-width: 100%;
     min-width: 0;
     grid-template-columns:
-      34px minmax(0, 0.72fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.9fr)
-      30px;
+      34px minmax(0, 0.72fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.9fr);
     gap: 4px;
     /* Match .athlete-exercise-panel .athlete-set-row padding (6px) so labels
        sit directly above their corresponding columns. */
     padding: 0 6px;
     font-size: 9px;
-  }
-
-  /* Centre header labels for input columns */
-  .athlete-exercise-panel .athlete-set-header-row p:nth-child(n+3) {
-    text-align: center;
   }
 
   .athlete-exercise-panel .athlete-set-row {
@@ -1454,17 +1578,9 @@ html.dark .program-week-shell select {
   .athlete-exercise-panel .athlete-set-input {
     min-width: 0;
     max-width: 100%;
-    padding: 6px 4px;
+    padding: 6px 8px 6px 4px;
     font-size: 16px;
-    text-align: center;
-  }
-
-  .athlete-exercise-panel .athlete-set-copy-btn {
-    min-height: 34px;
-    min-width: 30px;
-    height: 34px;
-    width: 30px;
-    font-size: 0.85rem;
+    text-align: right;
   }
 
   .athlete-exercise-panel .athlete-set-video-btn {
@@ -1477,18 +1593,13 @@ html.dark .program-week-shell select {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
-    grid-template-columns: 40px 44px minmax(68px, 1fr) minmax(68px, 1fr) minmax(56px, 1fr) 40px;
+    grid-template-columns: 40px 44px minmax(68px, 1fr) minmax(68px, 1fr) minmax(56px, 1fr);
     gap: 8px;
     padding-bottom: 2px;
   }
 
   .athlete-set-row-grid::-webkit-scrollbar {
     display: none;
-  }
-
-  .athlete-set-copy-btn {
-    min-height: 40px;
-    min-width: 40px;
   }
 }
 
@@ -3738,14 +3849,18 @@ html:not(.dark) .coach-program-search-icon-btn:hover {
 
 .athlete-set-row-grid {
   display: grid;
-  grid-template-columns: 44px 48px 1fr 1fr 1fr 36px;
+  grid-template-columns: 44px 48px 1fr 1fr 1fr;
   gap: 6px;
   align-items: center;
 }
 
+.athlete-set-row-label {
+  text-align: center;
+}
+
 @media (min-width: 768px) {
   .athlete-set-row-grid {
-    grid-template-columns: 52px 58px 1fr 1fr 1fr 42px;
+    grid-template-columns: 52px 58px 1fr 1fr 1fr;
     gap: 8px;
   }
 }
@@ -3758,29 +3873,6 @@ html:not(.dark) .coach-program-search-icon-btn:hover {
   color: #34d399;
 }
 
-.athlete-set-copy-btn {
-  display: flex;
-  height: 36px;
-  align-items: center;
-  justify-content: center;
-  border-radius: 12px;
-  font-size: 1rem;
-  font-weight: 700;
-  background: #3b82f6;
-  color: white;
-  transition: opacity 0.15s ease;
-}
-
-.athlete-set-copy-btn:hover:not(.is-disabled) {
-  opacity: 0.85;
-}
-
-.athlete-set-copy-btn.is-disabled {
-  cursor: not-allowed;
-  background: var(--app-surface-hover);
-  color: var(--app-text-muted);
-}
-
 .athlete-set-video-preview {
   margin-top: 8px;
 }
@@ -3788,7 +3880,45 @@ html:not(.dark) .coach-program-search-icon-btn:hover {
 .athlete-exercise-panel .athlete-set-row-grid input {
   background: rgba(0, 0, 0, 0.35) !important;
   border-color: rgba(255, 255, 255, 0.12) !important;
-  color: var(--app-text) !important;
+  color: #fff !important;
+  -webkit-text-fill-color: #fff !important;
+  caret-color: #fff;
+  font-weight: 600;
+  text-align: center;
+}
+
+/* iOS inherits -webkit-text-fill-color onto placeholders unless overridden here.
+   Keep hints recessed so they never read as entered data. */
+.athlete-exercise-panel .athlete-set-row-grid input::placeholder {
+  color: rgba(255, 255, 255, 0.14) !important;
+  -webkit-text-fill-color: rgba(255, 255, 255, 0.14) !important;
+  opacity: 1 !important;
+  font-weight: 400;
+}
+
+.athlete-exercise-panel .athlete-set-row-grid input::-webkit-input-placeholder {
+  color: rgba(255, 255, 255, 0.14) !important;
+  -webkit-text-fill-color: rgba(255, 255, 255, 0.14) !important;
+  opacity: 1 !important;
+  font-weight: 400;
+}
+
+.athlete-exercise-panel .athlete-set-row-grid input::-moz-placeholder {
+  color: rgba(255, 255, 255, 0.14) !important;
+  opacity: 1 !important;
+  font-weight: 400;
+}
+
+.athlete-exercise-panel .athlete-set-row-grid input.is-ghost {
+  color: rgba(255, 255, 255, 0.4) !important;
+  -webkit-text-fill-color: rgba(255, 255, 255, 0.4) !important;
+  font-weight: 500;
+}
+
+.athlete-exercise-panel .athlete-set-row-grid input.is-ghost:focus {
+  color: #fff !important;
+  -webkit-text-fill-color: #fff !important;
+  font-weight: 600;
 }
 
 .athlete-exercise-panel .text-black {
@@ -4058,7 +4188,7 @@ html:not(.dark) .coach-program-search-icon-btn:hover {
 
 .athlete-set-header-row {
   display: grid;
-  grid-template-columns: 44px 48px 1fr 1fr 1fr 36px;
+  grid-template-columns: 44px 48px 1fr 1fr 1fr;
   gap: 6px;
   /* Match the horizontal padding of .athlete-set-row (padding: 8px) so
      column labels sit directly above their corresponding input cells. */
@@ -4069,9 +4199,17 @@ html:not(.dark) .coach-program-search-icon-btn:hover {
   color: var(--app-text-muted);
 }
 
+.athlete-set-header-row > p {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-width: 0;
+}
+
 @media (min-width: 768px) {
   .athlete-set-header-row {
-    grid-template-columns: 52px 58px 1fr 1fr 1fr 42px;
+    grid-template-columns: 52px 58px 1fr 1fr 1fr;
     gap: 8px;
     padding: 0 8px;
   }
@@ -4082,10 +4220,34 @@ html:not(.dark) .coach-program-search-icon-btn:hover {
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(0, 0, 0, 0.35);
-  padding: 8px;
+  padding: 8px 10px 8px 8px;
   font-size: 16px;
+  font-weight: 600;
   color: var(--app-text);
+  -webkit-text-fill-color: var(--app-text);
+  caret-color: var(--app-text);
+  text-align: right;
   outline: none;
+}
+
+.athlete-set-input::placeholder {
+  color: rgba(255, 255, 255, 0.14);
+  -webkit-text-fill-color: rgba(255, 255, 255, 0.14);
+  opacity: 1;
+  font-weight: 400;
+}
+
+.athlete-set-input::-webkit-input-placeholder {
+  color: rgba(255, 255, 255, 0.14);
+  -webkit-text-fill-color: rgba(255, 255, 255, 0.14);
+  opacity: 1;
+  font-weight: 400;
+}
+
+.athlete-set-input::-moz-placeholder {
+  color: rgba(255, 255, 255, 0.14);
+  opacity: 1;
+  font-weight: 400;
 }
 
 @media (min-width: 1024px) {
@@ -4097,6 +4259,18 @@ html:not(.dark) .coach-program-search-icon-btn:hover {
 .athlete-set-input:focus {
   border-color: rgba(59, 130, 246, 0.45);
   box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.15);
+}
+
+.athlete-set-input.is-ghost {
+  color: rgba(255, 255, 255, 0.4);
+  -webkit-text-fill-color: rgba(255, 255, 255, 0.4);
+  font-weight: 500;
+}
+
+.athlete-set-input.is-ghost:focus {
+  color: var(--app-text);
+  -webkit-text-fill-color: var(--app-text);
+  font-weight: 600;
 }
 
 .athlete-set-video-btn {
@@ -4238,20 +4412,70 @@ html:not(.dark) .athlete-program-checkin {
 }
 
 html:not(.dark) .athlete-program-note-icon {
-  border-color: var(--app-border-strong);
-  background: var(--app-surface-muted);
+  border: none;
+  background: transparent;
 }
 
 html:not(.dark) .athlete-set-input {
   border-color: var(--app-border-strong);
   background: var(--app-input-bg);
   color: var(--app-text);
+  -webkit-text-fill-color: var(--app-text);
+}
+
+html:not(.dark) .athlete-set-input::placeholder,
+html:not(.dark) .athlete-set-input::-webkit-input-placeholder,
+html:not(.dark) .athlete-set-input::-moz-placeholder {
+  color: rgba(15, 23, 42, 0.22);
+  -webkit-text-fill-color: rgba(15, 23, 42, 0.22);
+  opacity: 1;
+  font-weight: 400;
 }
 
 html:not(.dark) .athlete-exercise-panel .athlete-set-row-grid input {
   background: var(--app-input-bg) !important;
   border-color: var(--app-border-strong) !important;
   color: var(--app-text) !important;
+  -webkit-text-fill-color: var(--app-text) !important;
+}
+
+html:not(.dark) .athlete-exercise-panel .athlete-set-row-grid input::placeholder,
+html:not(.dark)
+  .athlete-exercise-panel
+  .athlete-set-row-grid
+  input::-webkit-input-placeholder,
+html:not(.dark)
+  .athlete-exercise-panel
+  .athlete-set-row-grid
+  input::-moz-placeholder {
+  color: rgba(15, 23, 42, 0.22) !important;
+  -webkit-text-fill-color: rgba(15, 23, 42, 0.22) !important;
+  opacity: 1 !important;
+  font-weight: 400;
+}
+
+html:not(.dark) .athlete-exercise-panel .athlete-set-row-grid input.is-ghost {
+  color: rgba(15, 23, 42, 0.4) !important;
+  -webkit-text-fill-color: rgba(15, 23, 42, 0.4) !important;
+  font-weight: 500;
+}
+
+html:not(.dark) .athlete-exercise-panel .athlete-set-row-grid input.is-ghost:focus {
+  color: var(--app-text) !important;
+  -webkit-text-fill-color: var(--app-text) !important;
+  font-weight: 600;
+}
+
+html:not(.dark) .athlete-set-input.is-ghost {
+  color: rgba(15, 23, 42, 0.4);
+  -webkit-text-fill-color: rgba(15, 23, 42, 0.4);
+  font-weight: 500;
+}
+
+html:not(.dark) .athlete-set-input.is-ghost:focus {
+  color: var(--app-text);
+  -webkit-text-fill-color: var(--app-text);
+  font-weight: 600;
 }
 
 html:not(.dark) .athlete-exercise-panel .border-gray-200,

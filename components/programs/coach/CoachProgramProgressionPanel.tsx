@@ -26,6 +26,8 @@ import {
   getProgressionExerciseColorClass,
   parseCoachProgressionEditText,
   buildCoachProgressionClearUpdates,
+  buildCoachProgressionRowAutofillTexts,
+  getCoachProgressionAutofillCellText,
   type BlockProgressionSnapshot,
   type CoachProgressionRow,
   type ProgressionCellDisplay,
@@ -72,6 +74,12 @@ export type CoachProgramProgressionPanelProps = {
   onSaveCell?: (
     exerciseId: string,
     updates: { load: string; reps: string; rpe: string },
+  ) => void | Promise<void>;
+  onSaveCells?: (
+    changes: Array<{
+      exerciseId: string;
+      updates: { load: string; reps: string; rpe: string };
+    }>,
   ) => void | Promise<void>;
 };
 
@@ -287,6 +295,7 @@ const CoachProgramProgressionPanel = forwardRef<
   onActivate,
   headerActions,
   onSaveCell,
+  onSaveCells,
   },
   ref,
 ) {
@@ -315,9 +324,11 @@ const CoachProgramProgressionPanel = forwardRef<
   const weeksRef = useRef<ProgramWeek[]>([]);
   const suppressEditBlurRef = useRef(false);
   const onSaveCellRef = useRef(onSaveCell);
+  const onSaveCellsRef = useRef(onSaveCells);
   const isActiveRef = useRef(isActive);
   const undoStackRef = useRef<ProgressionUndoEntry[]>([]);
   const commitInFlightRef = useRef(Promise.resolve());
+  const autofillSelectedCellsRef = useRef<() => Promise<void>>(async () => {});
 
   const rows = useMemo(
     () => (snapshot ? buildCoachProgressionRows(snapshot) : []),
@@ -372,6 +383,10 @@ const CoachProgramProgressionPanel = forwardRef<
   useEffect(() => {
     onSaveCellRef.current = onSaveCell;
   }, [onSaveCell]);
+
+  useEffect(() => {
+    onSaveCellsRef.current = onSaveCells;
+  }, [onSaveCells]);
 
   useEffect(() => {
     isActiveRef.current = isActive;
@@ -433,18 +448,40 @@ const CoachProgramProgressionPanel = forwardRef<
     );
   }
 
+  async function persistCellChanges(
+    changes: Array<{
+      exerciseId: string;
+      updates: { load: string; reps: string; rpe: string };
+    }>,
+  ) {
+    if (changes.length === 0) return;
+
+    if (onSaveCellsRef.current) {
+      await onSaveCellsRef.current(changes);
+      return;
+    }
+
+    if (!onSaveCellRef.current) return;
+
+    await Promise.all(
+      changes.map((change) =>
+        onSaveCellRef.current!(change.exerciseId, change.updates),
+      ),
+    );
+  }
+
   async function persistCellChange(
     exercise: ProgramExercise,
     updates: { load: string; reps: string; rpe: string },
     options?: { recordUndo?: boolean },
   ) {
-    if (!onSaveCellRef.current) return;
+    if (!onSaveCellsRef.current && !onSaveCellRef.current) return;
 
     const previous = getExerciseSnapshot(exercise);
     if (!hasExerciseFieldChanges(previous, updates)) return;
 
     const saveOperation = commitInFlightRef.current.then(async () => {
-      await onSaveCellRef.current!(exercise.id, updates);
+      await persistCellChanges([{ exerciseId: exercise.id, updates }]);
 
       if (options?.recordUndo !== false) {
         pushUndoEntry({
@@ -474,7 +511,7 @@ const CoachProgramProgressionPanel = forwardRef<
   }));
 
   async function undoLastChange() {
-    if (readOnly || !onSaveCellRef.current) return;
+    if (readOnly || (!onSaveCellsRef.current && !onSaveCellRef.current)) return;
 
     const entry = undoStackRef.current.pop();
     if (!entry) return;
@@ -489,9 +526,12 @@ const CoachProgramProgressionPanel = forwardRef<
     selectionAnchorRef.current = null;
 
     const restore = commitInFlightRef.current.then(async () => {
-      for (const change of [...entry.changes].reverse()) {
-        await onSaveCellRef.current!(change.exerciseId, change.previous);
-      }
+      await persistCellChanges(
+        entry.changes.map((change) => ({
+          exerciseId: change.exerciseId,
+          updates: change.previous,
+        })),
+      );
     });
     commitInFlightRef.current = restore.catch(() => {});
     await restore;
@@ -554,9 +594,11 @@ const CoachProgramProgressionPanel = forwardRef<
       exercise: ProgramExercise,
     ) => { load: string; reps: string; rpe: string } | null,
   ) {
+    if (!onSaveCellsRef.current && !onSaveCellRef.current) return;
+
     const changes: ProgressionUndoChange[] = [];
     const pending: Array<{
-      exercise: ProgramExercise;
+      exerciseId: string;
       updates: { load: string; reps: string; rpe: string };
     }> = [];
 
@@ -566,17 +608,17 @@ const CoachProgramProgressionPanel = forwardRef<
       const previous = getExerciseSnapshot(exercise);
       if (!hasExerciseFieldChanges(previous, updates)) continue;
       changes.push({ exerciseId: exercise.id, previous });
-      pending.push({ exercise, updates });
+      pending.push({ exerciseId: exercise.id, updates });
     }
 
     if (pending.length === 0) return;
 
+    // One undo step for the whole selection, then one optimistic paint +
+    // parallel persistence (no left-to-right sequential awaits).
     pushUndoEntry({ changes });
 
     const saveOperation = commitInFlightRef.current.then(async () => {
-      for (const item of pending) {
-        await onSaveCellRef.current!(item.exercise.id, item.updates);
-      }
+      await persistCellChanges(pending);
     });
     commitInFlightRef.current = saveOperation.catch(() => {});
     await saveOperation;
@@ -610,7 +652,7 @@ const CoachProgramProgressionPanel = forwardRef<
   }
 
   async function clearSelectedCells() {
-    if (readOnly || !onSaveCellRef.current) return;
+    if (readOnly || (!onSaveCellsRef.current && !onSaveCellRef.current)) return;
 
     if (editingExerciseRef.current) {
       cancelEdit();
@@ -622,9 +664,86 @@ const CoachProgramProgressionPanel = forwardRef<
     );
   }
 
+  function getCellAutofillText(ref: ProgressionCellRef) {
+    return getCoachProgressionAutofillCellText(
+      getExerciseAt(ref),
+      cellDisplayRef.current,
+    );
+  }
+
+  async function autofillSelectedCells() {
+    if (readOnly || (!onSaveCellsRef.current && !onSaveCellRef.current)) return;
+
+    if (editingExerciseRef.current) {
+      cancelEdit();
+    }
+
+    const focus = activeCellRef.current;
+    const anchor = selectionAnchorRef.current ?? focus;
+    if (!focus || !anchor) return;
+
+    const bounds = selectionBounds(anchor, focus);
+    const display = cellDisplayRef.current;
+    const weekCount = weeksRef.current.length;
+    const updatesByExerciseId = new Map<
+      string,
+      {
+        exercise: ProgramExercise;
+        updates: { load: string; reps: string; rpe: string };
+      }
+    >();
+
+    for (
+      let rowIndex = bounds.rowStart;
+      rowIndex <= bounds.rowEnd;
+      rowIndex += 1
+    ) {
+      const rowTexts: string[] = [];
+      for (let weekIndex = 0; weekIndex < weekCount; weekIndex += 1) {
+        rowTexts.push(getCellAutofillText({ rowIndex, weekIndex }));
+      }
+
+      const autofillTexts = buildCoachProgressionRowAutofillTexts(
+        rowTexts,
+        bounds.weekStart,
+        bounds.weekEnd,
+      );
+      if (!autofillTexts) continue;
+
+      autofillTexts.forEach((nextText, offset) => {
+        const weekIndex = bounds.weekStart + offset;
+        const exercise = getExerciseAt({ rowIndex, weekIndex });
+        if (!exercise) return;
+        const previousText = rowTexts[weekIndex] || "";
+        if (nextText === previousText) return;
+        const updates = parseCoachProgressionEditText(
+          nextText,
+          display,
+          exercise,
+        );
+        if (!updates) return;
+        updatesByExerciseId.set(exercise.id, { exercise, updates });
+      });
+    }
+
+    if (updatesByExerciseId.size === 0) return;
+
+    await persistSelectionChanges(
+      [...updatesByExerciseId.values()].map((item) => item.exercise),
+      (exercise) => updatesByExerciseId.get(exercise.id)?.updates ?? null,
+    );
+  }
+
+  autofillSelectedCellsRef.current = autofillSelectedCells;
+
   async function commitEdit() {
     const exercise = editingExerciseRef.current;
-    if (!exercise || !onSaveCellRef.current) return;
+    if (
+      !exercise ||
+      (!onSaveCellsRef.current && !onSaveCellRef.current)
+    ) {
+      return;
+    }
 
     const text = draftRef.current;
     const display = cellDisplayRef.current;
@@ -718,6 +837,21 @@ const CoachProgramProgressionPanel = forwardRef<
     if (readOnly) return;
 
     const onKeyDown = (event: KeyboardEvent) => {
+      const isModD =
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        (event.code === "KeyD" || event.key.toLowerCase() === "d");
+
+      // Steal Cmd/Ctrl+D from the browser bookmark shortcut whenever this
+      // panel has an active selection — before other context checks.
+      if (isModD && isActiveRef.current && activeCellRef.current) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        void autofillSelectedCellsRef.current();
+        return;
+      }
+
       if (!isProgressionKeyboardContext()) return;
 
       const target = event.target;
@@ -981,8 +1115,10 @@ const CoachProgramProgressionPanel = forwardRef<
           <p className="coach-program-progression-hint">
             Vul per week in hoe je wilt progresseren. Sleep of Shift+klik om
             meerdere cellen te selecteren. Typen zet in alle geselecteerde
-            cellen dezelfde waarde. Delete wist ze. ⌘Z / Ctrl+Z maakt de laatste
-            wijziging ongedaan.
+            cellen dezelfde waarde. Delete wist ze. ⌘D / Ctrl+D vult lege
+            cellen vanuit de selectie of de cel ernaast (één waarde of
+            doorlopende opbouw). ⌘Z / Ctrl+Z maakt de laatste wijziging
+            ongedaan.
           </p>
         ) : null}
 

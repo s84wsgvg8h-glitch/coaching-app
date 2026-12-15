@@ -50,7 +50,10 @@ export default function ProfileSettingsLayout({
     >
       {mobileHeaderExtra ? <div className="lg:hidden">{mobileHeaderExtra}</div> : null}
 
-      <PageHeader title={title} description={subtitle} actions={headerExtra} />
+      {/* Mobile: section title lives in ShellTopBar (same row as avatar). */}
+      <div className="hidden lg:block">
+        <PageHeader title={title} description={subtitle} actions={headerExtra} />
+      </div>
 
       <nav
         className="profile-settings-mobile-nav -mx-2 px-2 lg:hidden"

@@ -155,7 +155,7 @@ export default function ProgramBlockWeekMobileNav({
       onClick={openBlockMenu}
       aria-expanded={blockNavOpen}
       aria-haspopup="menu"
-      className={`flex w-full min-w-0 items-center justify-between gap-1.5 rounded-full border px-3 py-1.5 text-left text-sm font-bold transition active:scale-95 ${
+      className={`flex w-full min-w-0 items-center justify-between gap-1.5 rounded-xl border px-3 py-1.5 text-left text-sm font-bold transition active:scale-95 ${
         athleteCompact ? "program-mobile-week-nav-chip" : ""
       } ${
         blockNavOpen || blockId
@@ -184,7 +184,7 @@ export default function ProgramBlockWeekMobileNav({
       onClick={openWeekMenu}
       aria-expanded={weekNavOpen}
       aria-haspopup="menu"
-      className={`flex w-full min-w-0 items-center justify-between gap-1.5 rounded-full border px-3 py-1.5 text-left text-sm font-bold transition active:scale-95 ${
+      className={`flex w-full min-w-0 items-center justify-between gap-1.5 rounded-xl border px-3 py-1.5 text-left text-sm font-bold transition active:scale-95 ${
         athleteCompact ? "program-mobile-week-nav-chip" : ""
       } ${
         weekNavOpen || weekId

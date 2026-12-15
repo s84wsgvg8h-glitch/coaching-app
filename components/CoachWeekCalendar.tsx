@@ -529,7 +529,7 @@ export default function CoachWeekCalendar({
         pillClass: "bg-app-surface-hover text-app-text border border-app-border-strong",
         icon: "🏆",
         allDay: true,
-        href: "/wedstrijd-kalender",
+        href: "/vereniging",
       });
     }
 

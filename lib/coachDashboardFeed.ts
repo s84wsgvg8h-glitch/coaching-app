@@ -280,7 +280,7 @@ export async function loadCoachDashboardFeed(
             ? "Wedstrijd deze week"
             : "Wedstrijden deze week",
         subtitle: "Deze week op het programma",
-        href: "/wedstrijd-kalender",
+        href: "/vereniging",
         priority: "low",
         actionLabel: "Kalender",
       },

@@ -4,6 +4,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
+  Camera,
   ClipboardList,
   CreditCard,
   Dumbbell,
@@ -32,6 +33,7 @@ import ProfileSettingsLayout, {
   type ProfileSettingsSection,
 } from "@/components/profile/ProfileSettingsLayout";
 import ProfileLanguageToggle from "@/components/profile/ProfileLanguageToggle";
+import AppleHealthSection from "@/components/profile/AppleHealthSection";
 import { useLocale } from "@/components/LocaleProvider";
 import { AthleteProfileSkeleton } from "@/components/mobile/AthleteMobileSkeletons";
 import { updateProfileAvatar, uploadAvatar, toStorageMetadata } from "@/lib/chatAvatars";
@@ -286,15 +288,6 @@ function ProfilePageContent() {
   const sectionTitle =
     sections.find((section) => section.id === activeSection)?.label || t("profile.title");
 
-  const sectionSubtitle =
-    activeSection === "account"
-      ? t("profile.accountSubtitle")
-      : activeSection === "preferences"
-        ? t("profile.preferencesSubtitle")
-        : activeSection === "settings"
-          ? t("profile.settingsSubtitle")
-          : t("profile.defaultSubtitle");
-
   if (!userId) {
     return (
       <AppShell contentClassName="app-page-content flex-1 px-2 pb-6 md:px-3 lg:px-4">
@@ -310,7 +303,6 @@ function ProfilePageContent() {
       ) : (
       <ProfileSettingsLayout
         title={sectionTitle}
-        subtitle={sectionSubtitle}
         sections={sections}
         activeSection={activeSection}
         onSectionChange={setSection}
@@ -335,25 +327,33 @@ function ProfilePageContent() {
         {activeSection === "account" && (
           <div className="space-y-6">
             <div className="profile-account-hero">
-              <ChatAvatar
-                name={editedFullName}
-                imageUrl={avatarUrl}
-                className="h-16 w-16 text-xl sm:h-20 sm:w-20 sm:text-2xl"
-              />
+              <label
+                className="profile-avatar-trigger"
+                aria-label={t("profile.changePhoto")}
+              >
+                <ChatAvatar
+                  name={editedFullName}
+                  imageUrl={avatarUrl}
+                  className="h-16 w-16 text-xl sm:h-20 sm:w-20 sm:text-2xl"
+                />
+                <span className="profile-avatar-overlay" aria-hidden>
+                  <Camera className="h-5 w-5 sm:h-6 sm:w-6" strokeWidth={2} />
+                </span>
+                <span className="profile-avatar-badge" aria-hidden>
+                  <Camera className="h-3.5 w-3.5" strokeWidth={2.25} />
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(event) => void handleAvatarUpload(event)}
+                  className="sr-only"
+                />
+              </label>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-base font-semibold text-app-text">
                   {editedFullName || t("profile.unnamed")}
                 </p>
                 <p className="truncate text-sm text-app-muted">{email || "—"}</p>
-                <label className="profile-avatar-btn mt-3">
-                  {t("profile.changePhoto")}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(event) => void handleAvatarUpload(event)}
-                    className="hidden"
-                  />
-                </label>
               </div>
             </div>
 
@@ -472,6 +472,9 @@ function ProfilePageContent() {
                   <PushNotificationPrompt userId={userId} />
                 </div>
               </div>
+            ) : null}
+            {userId && role === "atleet" ? (
+              <AppleHealthSection athleteId={userId} />
             ) : null}
           </div>
         )}

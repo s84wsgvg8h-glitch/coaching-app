@@ -185,20 +185,34 @@ export function setApplyAllWeeks(blockId: string, enabled: boolean) {
   window.dispatchEvent(new CustomEvent(APPLY_ALL_WEEKS_EVENT));
 }
 
+export type ProgramBlockExercisesUpdatedDetail = {
+  blockId: string;
+  updated: number;
+  exerciseIds: string[];
+  patch: Record<string, string | number | null>;
+};
+
 export async function applyExercisePatchAcrossBlock(input: {
   blockId: string;
   exerciseId: string;
   patch: Record<string, string | number | null>;
-}) {
+}): Promise<ProgramBlockExercisesUpdatedDetail> {
+  const empty: ProgramBlockExercisesUpdatedDetail = {
+    blockId: input.blockId,
+    updated: 0,
+    exerciseIds: [],
+    patch: {},
+  };
+
   const patch = Object.fromEntries(
     Object.entries(input.patch).filter(([, value]) => value !== undefined),
   );
   if (!input.blockId || !input.exerciseId || Object.keys(patch).length === 0) {
-    return 0;
+    return empty;
   }
 
   if (!isApplyAllWeeksActive(input.blockId)) {
-    return 0;
+    return empty;
   }
 
   const response = await fetch("/api/programs/apply-exercise-across-block", {
@@ -213,6 +227,7 @@ export async function applyExercisePatchAcrossBlock(input: {
 
   const payload = (await response.json().catch(() => null)) as {
     updated?: number;
+    exerciseIds?: string[];
     error?: string;
   } | null;
 
@@ -220,15 +235,26 @@ export async function applyExercisePatchAcrossBlock(input: {
     throw new Error(payload?.error || "Andere weken konden niet worden bijgewerkt.");
   }
 
-  const updated = Number(payload?.updated || 0);
+  const exerciseIds = Array.isArray(payload?.exerciseIds)
+    ? payload.exerciseIds.filter(
+        (id): id is string => typeof id === "string" && id.length > 0,
+      )
+    : [];
+  const updated = Math.max(Number(payload?.updated || 0), exerciseIds.length);
+  const detail: ProgramBlockExercisesUpdatedDetail = {
+    blockId: input.blockId,
+    updated,
+    exerciseIds,
+    patch,
+  };
 
   if (updated > 0 && typeof window !== "undefined") {
     window.dispatchEvent(
       new CustomEvent(PROGRAM_BLOCK_EXERCISES_UPDATED_EVENT, {
-        detail: { blockId: input.blockId, updated },
+        detail,
       }),
     );
   }
 
-  return updated;
+  return detail;
 }

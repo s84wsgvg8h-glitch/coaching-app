@@ -100,8 +100,8 @@ function runLayoutChecks() {
   const kpiColumnsRaw = kpiRow
     ? getComputedStyle(kpiRow).gridTemplateColumns
     : "";
-  const kpiRowColumns = /repeat\(\s*5/i.test(kpiColumnsRaw)
-    ? 5
+  const kpiRowColumns = /repeat\(\s*4/i.test(kpiColumnsRaw)
+    ? 4
     : kpiColumnsRaw.split(" ").filter(Boolean).length;
 
   return {

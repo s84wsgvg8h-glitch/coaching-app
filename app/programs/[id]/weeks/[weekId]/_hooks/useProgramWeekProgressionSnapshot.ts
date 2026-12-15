@@ -5,6 +5,7 @@ import { supabase } from "@/lib/supabaseClient";
 import {
   fetchBlockProgressionSnapshot,
   patchProgressionSnapshotExercise,
+  patchProgressionSnapshotExercises,
   type BlockProgressionSnapshot,
 } from "@/lib/programWeek/progressionView";
 import type {
@@ -115,9 +116,9 @@ export function useProgramWeekProgressionSnapshot(
   const patchProgressionExercise = useCallback(
     (
       exerciseId: string,
-      updates: Partial<Pick<ProgramExercise, "load" | "reps" | "rpe">>,
+      updates: Partial<ProgramExercise>,
     ) => {
-      let previous: Pick<ProgramExercise, "load" | "reps" | "rpe"> | null = null;
+      let previous: Partial<ProgramExercise> | null = null;
 
       setResult((current) => {
         if (!current.snapshot) return current;
@@ -125,11 +126,12 @@ export function useProgramWeekProgressionSnapshot(
         for (const exercises of Object.values(current.snapshot.exercisesByDay)) {
           const match = exercises.find((exercise) => exercise.id === exerciseId);
           if (match) {
-            previous = {
-              load: match.load,
-              reps: match.reps,
-              rpe: match.rpe,
-            };
+            previous = Object.fromEntries(
+              Object.keys(updates).map((key) => [
+                key,
+                match[key as keyof ProgramExercise],
+              ]),
+            ) as Partial<ProgramExercise>;
             break;
           }
         }
@@ -163,6 +165,88 @@ export function useProgramWeekProgressionSnapshot(
     [],
   );
 
+  const patchProgressionExercises = useCallback(
+    (
+      patches: Array<{
+        exerciseId: string;
+        updates: Partial<ProgramExercise>;
+      }>,
+    ) => {
+      const previousById = new Map<string, Partial<ProgramExercise>>();
+
+      setResult((current) => {
+        if (!current.snapshot || patches.length === 0) return current;
+
+        for (const patch of patches) {
+          if (previousById.has(patch.exerciseId)) continue;
+          for (const exercises of Object.values(
+            current.snapshot.exercisesByDay,
+          )) {
+            const match = exercises.find(
+              (exercise) => exercise.id === patch.exerciseId,
+            );
+            if (match) {
+              previousById.set(
+                patch.exerciseId,
+                Object.fromEntries(
+                  Object.keys(patch.updates).map((key) => [
+                    key,
+                    match[key as keyof ProgramExercise],
+                  ]),
+                ) as Partial<ProgramExercise>,
+              );
+              break;
+            }
+          }
+        }
+
+        return {
+          ...current,
+          snapshot: patchProgressionSnapshotExercises(
+            current.snapshot,
+            patches,
+          ),
+        };
+      });
+
+      return (exerciseIds?: string[]) => {
+        if (previousById.size === 0) return;
+        const ids =
+          exerciseIds && exerciseIds.length > 0
+            ? exerciseIds
+            : [...previousById.keys()];
+        const reverts = ids
+          .map((exerciseId) => {
+            const previous = previousById.get(exerciseId);
+            if (!previous) return null;
+            return { exerciseId, updates: previous };
+          })
+          .filter(
+            (
+              item,
+            ): item is {
+              exerciseId: string;
+              updates: Partial<ProgramExercise>;
+            } => item !== null,
+          );
+
+        if (reverts.length === 0) return;
+
+        setResult((current) => {
+          if (!current.snapshot) return current;
+          return {
+            ...current,
+            snapshot: patchProgressionSnapshotExercises(
+              current.snapshot,
+              reverts,
+            ),
+          };
+        });
+      };
+    },
+    [],
+  );
+
   const hasActiveRequest = enabled && weeks.length > 0;
   const snapshot =
     hasActiveRequest && result.requestKey === requestKey
@@ -176,5 +260,6 @@ export function useProgramWeekProgressionSnapshot(
     loading,
     refreshProgressionSnapshot,
     patchProgressionExercise,
+    patchProgressionExercises,
   };
 }

@@ -296,6 +296,12 @@
     color: var(--app-accent);
   }
 
+  .athlete-mobile-tab-bar__item--camera,
+  .athlete-mobile-tab-bar__item--camera:active,
+  .athlete-mobile-tab-bar__item--camera.is-active {
+    color: var(--app-text-muted);
+  }
+
   .athlete-mobile-tab-bar .grid {
     height: var(--mobile-tab-bar-height);
   }

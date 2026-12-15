@@ -51,9 +51,10 @@ html:not(.dark) .chat-shell {
   }
 }
 
-/* Same accent language as dashboard / premium coach UI */
+/* Same accent language as dashboard / premium coach UI.
+   Hidden on mobile — bottom nav already has Home. Desktop only. */
 .chat-home-btn {
-  display: inline-flex;
+  display: none;
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
@@ -66,6 +67,12 @@ html:not(.dark) .chat-shell {
   color: #ffffff;
   box-shadow: 0 2px 8px var(--app-accent-glow);
   transition: opacity 0.15s ease;
+}
+
+@media (min-width: 768px) {
+  .chat-home-btn {
+    display: inline-flex;
+  }
 }
 
 .chat-home-btn:hover {
@@ -533,6 +540,7 @@ html.dark .chat-shell .app-search-field .app-search-input:focus-visible {
   font-weight: 400;
   line-height: 1;
   font-variant-numeric: tabular-nums;
+  display: inline-block;
 }
 
 .chat-bubble-own .chat-message-time {
@@ -540,10 +548,10 @@ html.dark .chat-shell .app-search-field .app-search-input:focus-visible {
 }
 
 .chat-bubble-text-content {
-  display: block;
-  overflow: hidden;
-  min-width: 0;
+  display: inline-block;
+  width: fit-content;
   max-width: 100%;
+  vertical-align: top;
 }
 
 .chat-bubble-text {
@@ -556,11 +564,13 @@ html.dark .chat-shell .app-search-field .app-search-input:focus-visible {
   word-break: break-word;
 }
 
+/* Reserves trailing space on the last text line so the floated time
+   can sit WhatsApp-style in the bottom-right of the bubble. */
 .chat-bubble-meta-spacer {
   display: inline-block;
-  width: 0;
-  height: var(--chat-bubble-line-height, 20px);
-  vertical-align: bottom;
+  width: 2.75rem;
+  height: 0;
+  vertical-align: baseline;
 }
 
 .chat-shell .chat-bubble-own .chat-bubble-text,
@@ -571,20 +581,21 @@ html.dark .chat-shell .app-search-field .app-search-input:focus-visible {
 .chat-bubble-meta {
   flex: 0 0 auto;
   display: inline-flex;
-  align-items: center;
-  gap: 2px;
+  align-items: flex-end;
+  gap: 0;
   white-space: nowrap;
   line-height: 1;
-  vertical-align: bottom;
 }
 
 .chat-bubble-meta--inline {
   float: right;
-  clear: right;
-  margin: 0 0 0 6px;
-  height: var(--chat-bubble-line-height, 20px);
+  margin: 0.35em 0 -0.15em 0.35rem;
+  height: auto;
   position: relative;
   top: 0;
+  align-items: flex-end;
+  padding: 0;
+  box-sizing: border-box;
 }
 
 .chat-bubble-footer-meta {
@@ -645,10 +656,11 @@ html.dark .chat-shell .app-search-field .app-search-input:focus-visible {
 }
 
 .chat-bubble-meta-check {
-  height: 13px;
-  width: 13px;
+  height: 12px;
+  width: 12px;
   flex-shrink: 0;
   opacity: 0.85;
+  margin-bottom: 0.5px;
 }
 
 html:not(.dark) .chat-shell .chat-bubble-other {

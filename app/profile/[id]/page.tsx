@@ -28,6 +28,7 @@ import CoachAthleteNotesSection, {
   canViewCoachNotes,
 } from "@/components/profile/CoachAthleteNotesSection";
 import ProfileAdvancedSettingsPanel from "@/components/profile/ProfileAdvancedSettingsPanel";
+import AppleHealthSection from "@/components/profile/AppleHealthSection";
 import { SkeletonCard } from "@/components/ui/Skeleton";
 import { PageContainer, Panel } from "@/components/ui/design-system";
 import { isCoachLikeRole } from "@/lib/authRoles";
@@ -236,20 +237,25 @@ function UserProfilePageContent() {
         )}
 
         {activeSection === "athlete" && profile.role === "atleet" && (
-          <AthleteProfileSection
-            athleteId={profile.id}
-            coachId={viewerId}
-            canEdit={canEdit}
-            canEditStartingPrs={canEditAthleteAdminFields}
-            canEditCompetitions={canEditAthleteAdminFields}
-            canEditPayment={canEditPayment}
-            canEditVideoSettings={canEditAthleteAdminFields}
-            initialGeboortedatum={profile.geboortedatum}
-            initialLidnummer={profile.lidnummer}
-            initialGoalsText={profile.goals_text}
-            blockIntakeWizard={blockIntakeWizard}
-            highlightField={highlightField}
-          />
+          <div className="space-y-6">
+            <AthleteProfileSection
+              athleteId={profile.id}
+              coachId={viewerId}
+              canEdit={canEdit}
+              canEditStartingPrs={canEditAthleteAdminFields}
+              canEditCompetitions={canEditAthleteAdminFields}
+              canEditPayment={canEditPayment}
+              canEditVideoSettings={canEditAthleteAdminFields}
+              initialGeboortedatum={profile.geboortedatum}
+              initialLidnummer={profile.lidnummer}
+              initialGoalsText={profile.goals_text}
+              blockIntakeWizard={blockIntakeWizard}
+              highlightField={highlightField}
+            />
+            {canEditAthleteAdminFields ? (
+              <AppleHealthSection athleteId={profile.id} readOnly />
+            ) : null}
+          </div>
         )}
 
         {activeSection === "settings" &&

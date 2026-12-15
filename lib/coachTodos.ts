@@ -29,11 +29,42 @@ const DONE_RETENTION_MS = 7 * ONE_DAY_MS;
 
 export const COACH_TODOS_CHANGED_EVENT = "coach-todos-changed";
 
-export async function refreshCoachAutoTodos(coachId: string, isAdmin = false) {
-  await syncCoachTodosInBackground(coachId, isAdmin);
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent(COACH_TODOS_CHANGED_EVENT));
+const AUTO_TODO_SYNC_COOLDOWN_MS = 60_000;
+const inFlightAutoTodoSync = new Map<string, Promise<void>>();
+const lastAutoTodoSyncAt = new Map<string, number>();
+
+export async function refreshCoachAutoTodos(
+  coachId: string,
+  isAdmin = false,
+  options?: { force?: boolean },
+) {
+  if (!coachId) return;
+
+  const key = `${coachId}:${isAdmin ? "1" : "0"}`;
+  const existing = inFlightAutoTodoSync.get(key);
+  if (existing) {
+    return existing;
   }
+
+  const lastRun = lastAutoTodoSyncAt.get(key) ?? 0;
+  if (!options?.force && Date.now() - lastRun < AUTO_TODO_SYNC_COOLDOWN_MS) {
+    return;
+  }
+
+  const run = (async () => {
+    try {
+      await syncCoachTodosInBackground(coachId, isAdmin);
+      lastAutoTodoSyncAt.set(key, Date.now());
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent(COACH_TODOS_CHANGED_EVENT));
+      }
+    } finally {
+      inFlightAutoTodoSync.delete(key);
+    }
+  })();
+
+  inFlightAutoTodoSync.set(key, run);
+  return run;
 }
 
 export function isRecentCompletedTodo(todo: CoachTodo) {
@@ -86,10 +117,48 @@ function isTodoLinkedToInactiveAthlete(
   return Boolean(todo.athlete_id && inactiveAthleteIds.has(todo.athlete_id));
 }
 
-export async function syncProgramAlertTodos(coachId: string, isAdmin = false) {
-  const inactiveIds = await loadInactiveAthleteIds(coachId, isAdmin);
-  const alerts = await loadAthletesNeedingNewProgram(coachId, isAdmin);
+type ExistingAutoTodoRow = {
+  id: string;
+  auto_key: string | null;
+  title: string | null;
+  athlete_id: string | null;
+};
+
+async function loadExistingAutoTodosMap(coachId: string, kind?: string) {
+  let query = supabase
+    .from("coach_todos")
+    .select("id, auto_key, title, athlete_id")
+    .eq("coach_id", coachId)
+    .not("auto_key", "is", null);
+
+  if (kind) {
+    query = query.eq("kind", kind);
+  }
+
+  const { data } = await query;
+  const byKey = new Map<string, ExistingAutoTodoRow>();
+  for (const row of (data || []) as ExistingAutoTodoRow[]) {
+    if (row.auto_key) {
+      byKey.set(row.auto_key, row);
+    }
+  }
+  return byKey;
+}
+
+export async function syncProgramAlertTodos(
+  coachId: string,
+  isAdmin = false,
+  preloadedInactiveIds?: Set<string>,
+) {
+  const [inactiveIds, alerts, existingByKey] = await Promise.all([
+    preloadedInactiveIds
+      ? Promise.resolve(preloadedInactiveIds)
+      : loadInactiveAthleteIds(coachId, isAdmin),
+    loadAthletesNeedingNewProgram(coachId, isAdmin),
+    loadExistingAutoTodosMap(coachId, "program_needed"),
+  ]);
   const activeKeys = new Set<string>();
+  const writeOps: Array<PromiseLike<unknown>> = [];
 
   for (const alert of alerts) {
     if (inactiveIds.has(alert.athleteId)) continue;
@@ -97,38 +166,40 @@ export async function syncProgramAlertTodos(coachId: string, isAdmin = false) {
     activeKeys.add(autoKey);
     const title = `Nieuw programma nodig voor ${alert.athleteName}`;
 
-    const { data: existing } = await supabase
-      .from("coach_todos")
-      .select("id")
-      .eq("coach_id", coachId)
-      .eq("auto_key", autoKey)
-      .maybeSingle();
-
+    const existing = existingByKey.get(autoKey);
     if (existing) {
-      await supabase
-        .from("coach_todos")
-        .update({ title, updated_at: new Date().toISOString() })
-        .eq("id", existing.id);
+      if (existing.title !== title || existing.athlete_id !== alert.athleteId) {
+        writeOps.push(
+          supabase
+            .from("coach_todos")
+            .update({
+              title,
+              athlete_id: alert.athleteId,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", existing.id),
+        );
+      }
     } else {
-      await supabase.from("coach_todos").insert({
-        coach_id: coachId,
-        title,
-        athlete_id: alert.athleteId,
-        auto_key: autoKey,
-        kind: "program_needed",
-      });
+      writeOps.push(
+        supabase.from("coach_todos").insert({
+          coach_id: coachId,
+          title,
+          athlete_id: alert.athleteId,
+          auto_key: autoKey,
+          kind: "program_needed",
+        }),
+      );
     }
   }
 
-  const { data: programTodos } = await supabase
-    .from("coach_todos")
-    .select("id, auto_key")
-    .eq("coach_id", coachId)
-    .eq("kind", "program_needed");
+  for (const [autoKey, todo] of existingByKey) {
+    if (activeKeys.has(autoKey)) continue;
+    writeOps.push(supabase.from("coach_todos").delete().eq("id", todo.id));
+  }
 
-  for (const todo of programTodos || []) {
-    if (!todo.auto_key || activeKeys.has(todo.auto_key)) continue;
-    await supabase.from("coach_todos").delete().eq("id", todo.id);
+  if (writeOps.length > 0) {
+    await Promise.all(writeOps);
   }
 }
 
@@ -136,10 +207,14 @@ export async function syncCoachTodosInBackground(
   coachId: string,
   isAdmin = false,
 ) {
-  await syncProgramAlertTodos(coachId, isAdmin);
-  await syncPaymentMissingTodos(coachId, isAdmin);
-  await syncAthleteProfileTodos(coachId, isAdmin);
-  await syncInactiveAthleteTodos(coachId, isAdmin);
+  const inactiveIds = await loadInactiveAthleteIds(coachId, isAdmin);
+
+  await Promise.all([
+    syncProgramAlertTodos(coachId, isAdmin, inactiveIds),
+    syncPaymentMissingTodos(coachId, isAdmin, inactiveIds),
+    syncAthleteProfileTodos(coachId, isAdmin, inactiveIds),
+    syncInactiveAthleteTodos(coachId, isAdmin, inactiveIds),
+  ]);
 
   try {
     const { syncIntakeCompletedTodosCleanup } = await import("@/lib/coachTodoSync");
@@ -207,9 +282,11 @@ export function paymentTodoAutoKey(athleteId: string) {
   return `payment-missing:${athleteId}`;
 }
 
-export async function syncPaymentMissingTodos(coachId: string, isAdmin = false) {
-  const inactiveIds = await loadInactiveAthleteIds(coachId, isAdmin);
-
+export async function syncPaymentMissingTodos(
+  coachId: string,
+  isAdmin = false,
+  preloadedInactiveIds?: Set<string>,
+) {
   let query = supabase
     .from("profiles")
     .select("id, full_name, betaling_prijs, betaling_dag")
@@ -219,7 +296,15 @@ export async function syncPaymentMissingTodos(coachId: string, isAdmin = false) 
     query = query.eq("coach_id", coachId);
   }
 
-  const { data: athletes } = await query;
+  const [inactiveIds, { data: athletes }, existingByKey] = await Promise.all([
+    preloadedInactiveIds
+      ? Promise.resolve(preloadedInactiveIds)
+      : loadInactiveAthleteIds(coachId, isAdmin),
+    query,
+    loadExistingAutoTodosMap(coachId, "payment_missing"),
+  ]);
+
+  const writeOps: Array<PromiseLike<unknown>> = [];
 
   for (const athlete of athletes || []) {
     const athleteId = athlete.id as string;
@@ -238,33 +323,46 @@ export async function syncPaymentMissingTodos(coachId: string, isAdmin = false) 
     const paymentNotApplicable =
       !hasPrice && (day === null || Number.isNaN(day));
 
+    const existing = existingByKey.get(autoKey);
+
     if (hasPrice || paymentNotApplicable) {
-      await clearAutoTodo(coachId, autoKey);
+      if (existing) {
+        writeOps.push(
+          supabase.from("coach_todos").delete().eq("id", existing.id),
+        );
+      }
       continue;
     }
 
     const title = `Vul prijs in voor ${athlete.full_name || "atleet"}`;
-    const { data: existing } = await supabase
-      .from("coach_todos")
-      .select("id")
-      .eq("coach_id", coachId)
-      .eq("auto_key", autoKey)
-      .maybeSingle();
-
     if (existing) {
-      await supabase
-        .from("coach_todos")
-        .update({ title, athlete_id: athlete.id, updated_at: new Date().toISOString() })
-        .eq("id", existing.id);
+      if (existing.title !== title || existing.athlete_id !== athlete.id) {
+        writeOps.push(
+          supabase
+            .from("coach_todos")
+            .update({
+              title,
+              athlete_id: athlete.id,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", existing.id),
+        );
+      }
     } else {
-      await supabase.from("coach_todos").insert({
-        coach_id: coachId,
-        title,
-        athlete_id: athlete.id,
-        auto_key: autoKey,
-        kind: "payment_missing",
-      });
+      writeOps.push(
+        supabase.from("coach_todos").insert({
+          coach_id: coachId,
+          title,
+          athlete_id: athlete.id,
+          auto_key: autoKey,
+          kind: "payment_missing",
+        }),
+      );
     }
+  }
+
+  if (writeOps.length > 0) {
+    await Promise.all(writeOps);
   }
 }
 
@@ -280,42 +378,6 @@ type AthleteProfileRow = {
   starting_pr_bench: number | null;
   starting_pr_deadlift: number | null;
 };
-
-async function upsertAutoTodo(
-  coachId: string,
-  autoKey: string,
-  title: string,
-  athleteId: string,
-  kind: string,
-) {
-  const { data: existing } = await supabase
-    .from("coach_todos")
-    .select("id")
-    .eq("coach_id", coachId)
-    .eq("auto_key", autoKey)
-    .maybeSingle();
-
-  if (existing) {
-    await supabase
-      .from("coach_todos")
-      .update({
-        title,
-        athlete_id: athleteId,
-        kind,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", existing.id);
-    return;
-  }
-
-  await supabase.from("coach_todos").insert({
-    coach_id: coachId,
-    title,
-    athlete_id: athleteId,
-    auto_key: autoKey,
-    kind,
-  });
-}
 
 async function clearAutoTodo(coachId: string, autoKey: string) {
   await supabase
@@ -387,20 +449,31 @@ export function inactiveAthleteTodoAutoKey(athleteId: string) {
 export async function syncInactiveAthleteTodos(
   coachId: string,
   isAdmin = false,
+  preloadedInactiveIds?: Set<string>,
 ) {
-  const inactiveIds = await loadInactiveAthleteIds(coachId, isAdmin);
+  const inactiveIds = preloadedInactiveIds
+    ? preloadedInactiveIds
+    : await loadInactiveAthleteIds(coachId, isAdmin);
   if (inactiveIds.size === 0) return;
 
-  for (const athleteId of inactiveIds) {
-    await clearAutoTodo(coachId, inactiveAthleteTodoAutoKey(athleteId));
-  }
+  const inactiveList = Array.from(inactiveIds);
+  const legacyKeys = inactiveList.map((athleteId) =>
+    inactiveAthleteTodoAutoKey(athleteId),
+  );
 
-  await supabase
-    .from("coach_todos")
-    .delete()
-    .eq("coach_id", coachId)
-    .in("athlete_id", Array.from(inactiveIds))
-    .not("auto_key", "is", null);
+  await Promise.all([
+    supabase
+      .from("coach_todos")
+      .delete()
+      .eq("coach_id", coachId)
+      .in("auto_key", legacyKeys),
+    supabase
+      .from("coach_todos")
+      .delete()
+      .eq("coach_id", coachId)
+      .in("athlete_id", inactiveList)
+      .not("auto_key", "is", null),
+  ]);
 }
 
 function isStartingPrsMissing(athlete: AthleteProfileRow) {
@@ -412,9 +485,11 @@ function isStartingPrsMissing(athlete: AthleteProfileRow) {
   );
 }
 
-export async function syncAthleteProfileTodos(coachId: string, isAdmin = false) {
-  const inactiveIds = await loadInactiveAthleteIds(coachId, isAdmin);
-
+export async function syncAthleteProfileTodos(
+  coachId: string,
+  isAdmin = false,
+  preloadedInactiveIds?: Set<string>,
+) {
   let query = supabase
     .from("profiles")
     .select(
@@ -426,8 +501,59 @@ export async function syncAthleteProfileTodos(coachId: string, isAdmin = false) 
     query = query.eq("coach_id", coachId);
   }
 
-  const { data: athletes } = await query;
+  const [inactiveIds, { data: athletes }, existingByKey] = await Promise.all([
+    preloadedInactiveIds
+      ? Promise.resolve(preloadedInactiveIds)
+      : loadInactiveAthleteIds(coachId, isAdmin),
+    query,
+    loadExistingAutoTodosMap(coachId),
+  ]);
   const name = (athlete: AthleteProfileRow) => athlete.full_name || "atleet";
+  const writeOps: Array<PromiseLike<unknown>> = [];
+
+  function queueUpsertOrSkip(
+    autoKey: string,
+    title: string,
+    athleteId: string,
+    kind: string,
+  ) {
+    const existing = existingByKey.get(autoKey);
+    if (existing) {
+      if (existing.title !== title || existing.athlete_id !== athleteId) {
+        writeOps.push(
+          supabase
+            .from("coach_todos")
+            .update({
+              title,
+              athlete_id: athleteId,
+              kind,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", existing.id),
+        );
+      }
+      return;
+    }
+
+    writeOps.push(
+      supabase.from("coach_todos").insert({
+        coach_id: coachId,
+        title,
+        athlete_id: athleteId,
+        auto_key: autoKey,
+        kind,
+      }),
+    );
+  }
+
+  function queueClearIfExists(autoKey: string) {
+    const existing = existingByKey.get(autoKey);
+    if (existing) {
+      writeOps.push(
+        supabase.from("coach_todos").delete().eq("id", existing.id),
+      );
+    }
+  }
 
   for (const row of athletes || []) {
     const athlete = row as AthleteProfileRow;
@@ -441,15 +567,14 @@ export async function syncAthleteProfileTodos(coachId: string, isAdmin = false) 
       hasPaymentPrice &&
       (athlete.betaling_dag === null || athlete.betaling_dag === undefined)
     ) {
-      await upsertAutoTodo(
-        coachId,
+      queueUpsertOrSkip(
         paymentDayKey,
         `Vul betaaldag in voor ${name(athlete)}`,
         athleteId,
         "payment_day_missing",
       );
     } else {
-      await clearAutoTodo(coachId, paymentDayKey);
+      queueClearIfExists(paymentDayKey);
     }
 
     const profileKey = profileFieldsTodoAutoKey(athleteId);
@@ -457,29 +582,31 @@ export async function syncAthleteProfileTodos(coachId: string, isAdmin = false) 
       !athlete.geboortedatum?.trim() ||
       !isOptionalTextFieldComplete(athlete.lidnummer);
     if (missingProfile) {
-      await upsertAutoTodo(
-        coachId,
+      queueUpsertOrSkip(
         profileKey,
         `Vul geboortedatum/lidnummer in voor ${name(athlete)}`,
         athleteId,
         "profile_fields_missing",
       );
     } else {
-      await clearAutoTodo(coachId, profileKey);
+      queueClearIfExists(profileKey);
     }
 
     const startingKey = startingPrsTodoAutoKey(athleteId);
     if (isStartingPrsMissing(athlete)) {
-      await upsertAutoTodo(
-        coachId,
+      queueUpsertOrSkip(
         startingKey,
         `Vul startdatum/PRs in voor ${name(athlete)}`,
         athleteId,
         "starting_prs_missing",
       );
     } else {
-      await clearAutoTodo(coachId, startingKey);
+      queueClearIfExists(startingKey);
     }
+  }
+
+  if (writeOps.length > 0) {
+    await Promise.all(writeOps);
   }
 }
 

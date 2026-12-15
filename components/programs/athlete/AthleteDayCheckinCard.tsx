@@ -41,8 +41,6 @@ export default function AthleteDayCheckinCard({
 
   return (
     <div className="athlete-program-checkin">
-      <p className="athlete-program-checkin-label">Athlete check-in</p>
-
       {notesOpen ? (
         <textarea
           value={checkin.notes || ""}

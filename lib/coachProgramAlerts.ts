@@ -114,7 +114,8 @@ export function programAlertAutoKey(athleteId: string, blockId: string) {
 export type NextWeekProgramNeed = {
   athleteId: string;
   athleteName: string;
-  reason: "ending_this_week" | "missing_this_week";
+  /** No block covers today — program already ended or never planned. */
+  reason: "expired" | "no_program";
   blockId: string | null;
   blockTitle: string | null;
   endDate: string | null;
@@ -220,15 +221,6 @@ function blockRange(
   return { start, end };
 }
 
-function rangesOverlap(
-  aStart: Date,
-  aEnd: Date,
-  bStart: Date,
-  bEnd: Date,
-) {
-  return aStart <= bEnd && aEnd >= bStart;
-}
-
 type BlockRow = {
   id: string;
   athlete_id: string;
@@ -236,7 +228,13 @@ type BlockRow = {
   start_date: string | null;
 };
 
-/** Athletes who need a new program for next week: block ends this week, or no block/week this week. */
+/**
+ * Athletes who actually need a new program now.
+ *
+ * Inclusion rule (aligned with loadAthletesNeedingNewProgram / program_needed todos):
+ * only athletes with no program block whose date range covers today.
+ * Blocks that merely end later this week still have an active program and are excluded.
+ */
 export async function loadAthletesNeedingProgramNextWeek(
   coachId: string,
   isAdmin = false,
@@ -281,14 +279,12 @@ export async function loadAthletesNeedingProgramNextWeek(
   const weekdayByAthlete = new Map<string, number>();
 
   if (blockIds.length > 0) {
-    // One week-count query + one first-day query in parallel where possible.
-    const weeksPromise = supabase
+    const { data: weeks, error: weeksError } = await supabase
       .from("program_weeks")
       .select("id, program_block_id, created_at")
       .in("program_block_id", blockIds)
       .order("created_at", { ascending: false });
 
-    const { data: weeks, error: weeksError } = await weeksPromise;
     if (weeksError) return [];
 
     for (const week of weeks || []) {
@@ -301,7 +297,7 @@ export async function loadAthletesNeedingProgramNextWeek(
       }
     }
 
-    // Only resolve first-day weekday from each athlete's latest block.
+    // Resolve first-day weekday from each athlete's latest block (for due labels).
     const sampleWeekIds: string[] = [];
     const sampleWeekToAthlete = new Map<string, string>();
     for (const athlete of athletes) {
@@ -333,18 +329,14 @@ export async function loadAthletesNeedingProgramNextWeek(
   const today = dateOnlyAtNoon(new Date());
   const thisWeekStart = startOfWeekMonday(today);
   const thisWeekEnd = addDays(thisWeekStart, 6);
-  const nextWeekStart = addDays(thisWeekStart, 7);
-  const nextWeekEnd = addDays(thisWeekEnd, 7);
 
   const needs: NextWeekProgramNeed[] = [];
 
   for (const athlete of athletes) {
     const athleteBlocks = blocksByAthlete.get(athlete.id) || [];
 
-    let coversThisWeek = false;
-    let coversNextWeek = false;
-    let coveringBlockStart: string | null = null;
-    let endingThisWeek:
+    let coversToday = false;
+    let latestEnded:
       | {
           blockId: string;
           blockTitle: string;
@@ -354,20 +346,16 @@ export async function loadAthletesNeedingProgramNextWeek(
       | null = null;
 
     for (const block of athleteBlocks) {
-      const weekCount = Math.max(1, weekCountByBlock.get(block.id) || 0);
+      const weekCount = weekCountByBlock.get(block.id) || 0;
       const range = blockRange(block.start_date, weekCount);
       if (!range) continue;
 
-      if (rangesOverlap(range.start, range.end, thisWeekStart, thisWeekEnd)) {
-        coversThisWeek = true;
-        coveringBlockStart = block.start_date;
+      if (range.start <= today && range.end >= today) {
+        coversToday = true;
       }
-      if (rangesOverlap(range.start, range.end, nextWeekStart, nextWeekEnd)) {
-        coversNextWeek = true;
-      }
-      if (range.end >= thisWeekStart && range.end <= thisWeekEnd) {
-        if (!endingThisWeek || range.end > endingThisWeek.endDate) {
-          endingThisWeek = {
+      if (range.end < today) {
+        if (!latestEnded || range.end > latestEnded.endDate) {
+          latestEnded = {
             blockId: block.id,
             blockTitle: block.title || "Block",
             endDate: range.end,
@@ -377,47 +365,37 @@ export async function loadAthletesNeedingProgramNextWeek(
       }
     }
 
-    const resolveWeekday = (startDate: string | null) =>
+    // Still has an active program today (even if it ends later this week) → skip.
+    if (coversToday) continue;
+
+    // No blocks at all, or only future/empty blocks with no coverage today.
+    const reason: NextWeekProgramNeed["reason"] = latestEnded
+      ? "expired"
+      : "no_program";
+
+    const referenceStart =
+      latestEnded?.startDate ||
+      athleteBlocks[athleteBlocks.length - 1]?.start_date ||
+      null;
+    const weekday =
       weekdayByAthlete.get(athlete.id) ??
-      weekStartWeekdayFromBlockStart(startDate);
+      weekStartWeekdayFromBlockStart(referenceStart);
+    const dueDate = onOrAfterWeekday(thisWeekStart, weekday);
+    const dueThisWeek =
+      dueDate > thisWeekEnd ? addDays(dueDate, -7) : dueDate;
+    const meta = dueMeta(dueThisWeek, today);
 
-    if (!coversThisWeek) {
-      const referenceStart =
-        coveringBlockStart ||
-        endingThisWeek?.startDate ||
-        athleteBlocks[athleteBlocks.length - 1]?.start_date ||
-        null;
-      const weekday = resolveWeekday(referenceStart);
-      const dueDate = onOrAfterWeekday(thisWeekStart, weekday);
-      const dueThisWeek =
-        dueDate > thisWeekEnd ? addDays(dueDate, -7) : dueDate;
-      const meta = dueMeta(dueThisWeek, today);
-      needs.push({
-        athleteId: athlete.id,
-        athleteName: athlete.full_name || "Naamloos",
-        reason: "missing_this_week",
-        blockId: null,
-        blockTitle: null,
-        endDate: null,
-        ...meta,
-      });
-      continue;
-    }
-
-    if (endingThisWeek && !coversNextWeek) {
-      const weekday = resolveWeekday(endingThisWeek.startDate);
-      const dueDate = onOrAfterWeekday(nextWeekStart, weekday);
-      const meta = dueMeta(dueDate, today);
-      needs.push({
-        athleteId: athlete.id,
-        athleteName: athlete.full_name || "Naamloos",
-        reason: "ending_this_week",
-        blockId: endingThisWeek.blockId,
-        blockTitle: endingThisWeek.blockTitle,
-        endDate: endingThisWeek.endDate.toISOString().slice(0, 10),
-        ...meta,
-      });
-    }
+    needs.push({
+      athleteId: athlete.id,
+      athleteName: athlete.full_name || "Naamloos",
+      reason,
+      blockId: latestEnded?.blockId ?? null,
+      blockTitle: latestEnded?.blockTitle ?? null,
+      endDate: latestEnded
+        ? latestEnded.endDate.toISOString().slice(0, 10)
+        : null,
+      ...meta,
+    });
   }
 
   return needs.sort((a, b) => {

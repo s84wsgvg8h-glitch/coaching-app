@@ -3,6 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Image as ImageIcon, X, Zap } from "lucide-react";
+import NativeVideoSourceSheet from "@/components/native/NativeVideoSourceSheet";
+import { isNativeCapacitorPlatform } from "@/lib/nativePlatform";
+import { coerceDeviceVideoFile } from "@/lib/nativeVideoFile";
 
 type CaptureMode = "photo" | "video";
 
@@ -101,6 +104,9 @@ export default function ChatMediaCapture({
   const recordedChunksRef = useRef<Blob[]>([]);
   const recordingTimerRef = useRef<number | null>(null);
   const startingCameraRef = useRef(false);
+  const cameraRequestIdRef = useRef(0);
+  const blockInAppCameraRef = useRef(false);
+  const nativeVideoSheetOpenRef = useRef(false);
 
   const [mode, setMode] = useState<CaptureMode>("photo");
   const [cameraFacingMode, setCameraFacingMode] = useState<
@@ -116,6 +122,8 @@ export default function ChatMediaCapture({
   const [caption, setCaption] = useState("");
   const [flashOn, setFlashOn] = useState(false);
   const [flashSupported, setFlashSupported] = useState(false);
+  const [nativeVideoSheetOpen, setNativeVideoSheetOpen] = useState(false);
+  nativeVideoSheetOpenRef.current = nativeVideoSheetOpen;
 
   useEffect(() => {
     if (!open) return;
@@ -137,10 +145,10 @@ export default function ChatMediaCapture({
     if (!open) return;
 
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        handleCloseRef.current();
-      }
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      if (nativeVideoSheetOpenRef.current) return;
+      handleCloseRef.current();
     }
 
     window.addEventListener("keydown", handleKeyDown);
@@ -150,12 +158,20 @@ export default function ChatMediaCapture({
   useEffect(() => {
     if (!open || previewUrl) return;
 
+    if (
+      blockInAppCameraRef.current ||
+      (isNativeCapacitorPlatform() && mode === "video")
+    ) {
+      stopCameraStream();
+      return;
+    }
+
     void startCameraStream(false);
 
     return () => {
       stopCameraStream();
     };
-  }, [open, previewUrl, cameraFacingMode]);
+  }, [open, previewUrl, cameraFacingMode, mode]);
 
   useEffect(() => {
     return () => {
@@ -187,19 +203,42 @@ export default function ChatMediaCapture({
     }
   }
 
+  function releaseCameraTracks() {
+    cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
+    cameraStreamRef.current = null;
+    setFlashOn(false);
+    setFlashSupported(false);
+
+    if (cameraVideoRef.current) {
+      cameraVideoRef.current.srcObject = null;
+    }
+  }
+
+  function stopCameraStream() {
+    cameraRequestIdRef.current += 1;
+    startingCameraRef.current = false;
+    setCameraStarting(false);
+    releaseCameraTracks();
+  }
+
   async function startCameraStream(withAudio: boolean) {
+    if (blockInAppCameraRef.current) return;
+    if (isNativeCapacitorPlatform() && mode === "video") return;
     if (startingCameraRef.current) return;
 
+    const requestId = ++cameraRequestIdRef.current;
     startingCameraRef.current = true;
     setCameraError("");
-    stopCameraStream();
+    releaseCameraTracks();
     setCameraReady(false);
     setCameraStarting(true);
 
     if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraError("Je browser ondersteunt de camera niet.");
-      setCameraStarting(false);
-      startingCameraRef.current = false;
+      if (requestId === cameraRequestIdRef.current) {
+        setCameraError("Je browser ondersteunt de camera niet.");
+        setCameraStarting(false);
+        startingCameraRef.current = false;
+      }
       return;
     }
 
@@ -213,11 +252,30 @@ export default function ChatMediaCapture({
         audio: withAudio,
       });
 
+      if (
+        requestId !== cameraRequestIdRef.current ||
+        blockInAppCameraRef.current
+      ) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
       cameraStreamRef.current = stream;
 
       if (cameraVideoRef.current) {
         cameraVideoRef.current.srcObject = stream;
         await playCameraPreview();
+      }
+
+      if (
+        requestId !== cameraRequestIdRef.current ||
+        blockInAppCameraRef.current
+      ) {
+        stream.getTracks().forEach((track) => track.stop());
+        if (cameraStreamRef.current === stream) {
+          cameraStreamRef.current = null;
+        }
+        return;
       }
 
       setCameraReady(true);
@@ -228,6 +286,9 @@ export default function ChatMediaCapture({
       };
       setFlashSupported(Boolean(capabilities?.torch));
     } catch (error) {
+      if (requestId !== cameraRequestIdRef.current || blockInAppCameraRef.current) {
+        return;
+      }
       console.error("CAMERA ERROR:", error);
       const message = getCameraErrorMessage(error);
       if (message) {
@@ -235,8 +296,10 @@ export default function ChatMediaCapture({
       }
       setCameraReady(false);
     } finally {
-      setCameraStarting(false);
-      startingCameraRef.current = false;
+      if (requestId === cameraRequestIdRef.current) {
+        setCameraStarting(false);
+        startingCameraRef.current = false;
+      }
     }
   }
 
@@ -251,17 +314,6 @@ export default function ChatMediaCapture({
     stopCameraStream();
     await startCameraStream(true);
     return Boolean(cameraStreamRef.current);
-  }
-
-  function stopCameraStream() {
-    cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
-    cameraStreamRef.current = null;
-    setFlashOn(false);
-    setFlashSupported(false);
-
-    if (cameraVideoRef.current) {
-      cameraVideoRef.current.srcObject = null;
-    }
   }
 
   async function toggleFlash() {
@@ -291,6 +343,15 @@ export default function ChatMediaCapture({
   }
 
   function resetPreview() {
+    if (
+      isNativeCapacitorPlatform() &&
+      previewFile &&
+      !previewFile.type.startsWith("image/")
+    ) {
+      openNativeVideoSheet();
+      return;
+    }
+
     if (previewUrl) {
       URL.revokeObjectURL(previewUrl);
     }
@@ -303,14 +364,52 @@ export default function ChatMediaCapture({
     setCameraReady(false);
   }
 
+  function openNativeVideoSheet() {
+    blockInAppCameraRef.current = true;
+    stopCameraStream();
+    setMode("video");
+    setNativeVideoSheetOpen(true);
+  }
+
+  function dismissNativeVideoSheet() {
+    setNativeVideoSheetOpen(false);
+    if (previewUrl) return;
+    blockInAppCameraRef.current = false;
+    setMode("photo");
+  }
+
+  function handleNativeVideoFile(file: File) {
+    if (file.size <= 0) return;
+
+    const videoFile = coerceDeviceVideoFile(file);
+    if (!videoFile) {
+      alert("Kies een video");
+      return;
+    }
+
+    const previousUrl = previewUrl;
+    blockInAppCameraRef.current = false;
+    setNativeVideoSheetOpen(false);
+    showPreviewForFile(videoFile);
+    if (previousUrl) URL.revokeObjectURL(previousUrl);
+  }
+
   function handleClose() {
     if (isRecordingVideo) {
       mediaRecorderRef.current?.stop();
     }
 
+    blockInAppCameraRef.current = false;
+    setNativeVideoSheetOpen(false);
     stopRecordingTimer();
     stopCameraStream();
-    resetPreview();
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl("");
+    setPreviewFile(null);
+    setCaption("");
+    setRecordingSeconds(0);
+    setCameraError("");
+    setCameraReady(false);
     setIsRecordingVideo(false);
     setMode("photo");
     onClose();
@@ -343,6 +442,11 @@ export default function ChatMediaCapture({
   }
 
   async function startVideoRecording() {
+    if (isNativeCapacitorPlatform()) {
+      openNativeVideoSheet();
+      return;
+    }
+
     const ready = await ensureAudioForRecording();
     const stream = cameraStreamRef.current;
 
@@ -417,6 +521,11 @@ export default function ChatMediaCapture({
       return;
     }
 
+    if (isNativeCapacitorPlatform()) {
+      openNativeVideoSheet();
+      return;
+    }
+
     if (isRecordingVideo) {
       stopVideoRecording();
     } else {
@@ -454,7 +563,11 @@ export default function ChatMediaCapture({
     return null;
   }
 
-  return createPortal(
+  const nativeVideoMode = isNativeCapacitorPlatform() && mode === "video";
+
+  return (
+    <>
+      {createPortal(
     <div className="fixed inset-0 z-[9999] overscroll-none bg-black text-white">
       <input
         ref={galleryInputRef}
@@ -535,10 +648,12 @@ export default function ChatMediaCapture({
                 type="button"
                 onClick={() => {
                   if (isRecordingVideo) return;
+                  blockInAppCameraRef.current = false;
+                  setNativeVideoSheetOpen(false);
                   setMode("photo");
                 }}
                 disabled={isRecordingVideo}
-                className={`rounded-full px-4 py-2 text-xs font-black uppercase tracking-[0.16em] ${
+                className={`min-h-11 rounded-full px-4 py-2 text-xs font-black uppercase tracking-[0.16em] ${
                   mode === "photo"
                     ? "bg-app-surface text-app-text"
                     : "bg-black/45 text-white/80"
@@ -550,10 +665,14 @@ export default function ChatMediaCapture({
                 type="button"
                 onClick={() => {
                   if (isRecordingVideo) return;
+                  if (isNativeCapacitorPlatform()) {
+                    openNativeVideoSheet();
+                    return;
+                  }
                   setMode("video");
                 }}
                 disabled={isRecordingVideo}
-                className={`rounded-full px-4 py-2 text-xs font-black uppercase tracking-[0.16em] ${
+                className={`min-h-11 rounded-full px-4 py-2 text-xs font-black uppercase tracking-[0.16em] ${
                   mode === "video"
                     ? "bg-app-surface text-app-text"
                     : "bg-black/45 text-white/80"
@@ -577,16 +696,18 @@ export default function ChatMediaCapture({
               <button
                 type="button"
                 onClick={handleRecordButtonClick}
-                disabled={!cameraReady && !isRecordingVideo}
+                disabled={nativeVideoMode ? false : !cameraReady && !isRecordingVideo}
                 className={`relative flex h-20 w-20 items-center justify-center rounded-full border-[5px] border-white bg-white/15 shadow-2xl active:scale-95 disabled:opacity-50 ${
                   isRecordingVideo ? "border-red-500" : ""
                 }`}
                 aria-label={
                   mode === "photo"
                     ? "Maak foto"
-                    : isRecordingVideo
-                      ? "Stop opname"
-                      : "Start opname"
+                    : nativeVideoMode
+                      ? "Video opnemen"
+                      : isRecordingVideo
+                        ? "Stop opname"
+                        : "Start opname"
                 }
               >
                 <span
@@ -634,14 +755,14 @@ export default function ChatMediaCapture({
               <button
                 type="button"
                 onClick={resetPreview}
-                className="rounded-full bg-white/15 px-4 py-2 text-sm font-bold text-white"
+                className="inline-flex min-h-11 items-center rounded-full bg-white/15 px-4 py-2 text-sm font-bold text-white"
               >
                 Opnieuw
               </button>
               <button
                 type="button"
                 onClick={handleConfirm}
-                className="rounded-full bg-app-surface px-5 py-2 text-sm font-bold text-app-text"
+                className="inline-flex min-h-11 items-center rounded-full bg-app-surface px-5 py-2 text-sm font-bold text-app-text"
               >
                 Versturen
               </button>
@@ -658,5 +779,17 @@ export default function ChatMediaCapture({
       )}
     </div>,
     document.body,
+      )}
+      <NativeVideoSourceSheet
+        open={nativeVideoSheetOpen}
+        title="Video"
+        onClose={dismissNativeVideoSheet}
+        onFile={handleNativeVideoFile}
+        onBeforePick={() => {
+          blockInAppCameraRef.current = true;
+          stopCameraStream();
+        }}
+      />
+    </>
   );
 }

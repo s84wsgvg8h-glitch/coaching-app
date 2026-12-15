@@ -232,7 +232,7 @@ export default function ProgramWeekBlockWeekNav({
               onClick={openBlockMenu}
               aria-expanded={blockNavOpen}
               aria-haspopup="menu"
-              className={`program-mobile-week-nav-chip flex w-full items-center justify-between gap-2 rounded-full border px-3 py-1.5 text-left text-xs font-bold transition active:scale-95 ${
+              className={`program-mobile-week-nav-chip flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-left text-xs font-bold transition active:scale-95 ${
                 blockNavOpen || blockId
                   ? "border-black bg-black text-white"
                   : "border-gray-200 bg-white text-black"
@@ -272,7 +272,7 @@ export default function ProgramWeekBlockWeekNav({
               onClick={openWeekMenu}
               aria-expanded={weekNavOpen}
               aria-haspopup="menu"
-              className={`program-mobile-week-nav-chip flex w-full items-center justify-between gap-2 rounded-full border px-3 py-1.5 text-left text-xs font-bold transition active:scale-95 ${
+              className={`program-mobile-week-nav-chip flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-left text-xs font-bold transition active:scale-95 ${
                 weekNavOpen || weekId
                   ? "border-black bg-black text-white"
                   : "border-gray-200 bg-white text-black"

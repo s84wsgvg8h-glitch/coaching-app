@@ -15,17 +15,22 @@ import {
   CartesianGrid,
   Legend,
 } from "recharts";
-import { Star } from "lucide-react";
 import { LIMITLESS_CHART_COLORS } from "@/lib/ipfPoints";
 import type { CombinedE1rmPoint, SingleValuePoint } from "@/lib/statisticsChartData";
 import type { SbdLift } from "@/lib/chatVolumeData";
+import { findE1rmPrIndex } from "@/lib/statisticsE1rm";
 import {
   BlockDividers,
   CHART_GRID,
   CHART_MARGIN,
+  CHART_MARGIN_WITH_PR,
   collectNumericValues,
   computeWeightAxisDomain,
+  BAR_PROPS,
+  createE1rmActiveDot,
+  E1RM_TOOLTIP_PROPS,
   LINE_PROPS,
+  renderE1rmPrBadge,
   StatisticsChartTooltip,
   weekAxisProps,
   weightYAxisProps,
@@ -52,16 +57,20 @@ export function Sparkline({
       <ResponsiveContainer width="100%" height="100%">
         {variant === "bar" ? (
           <BarChart data={chartData} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
-            <Bar dataKey="value" fill={color} radius={[2, 2, 0, 0]} />
+            <Bar
+              {...BAR_PROPS}
+              dataKey="value"
+              fill={color}
+              radius={[2, 2, 0, 0]}
+            />
           </BarChart>
         ) : (
           <LineChart data={chartData} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
             <Line
-              type="monotone"
+              {...LINE_PROPS}
               dataKey="value"
               stroke={color}
-              strokeWidth={2}
-              dot={false}
+              activeDot={false}
             />
           </LineChart>
         )}
@@ -115,21 +124,20 @@ export function LiftE1rmChart({
   const domain = computeWeightAxisDomain(collectNumericValues(data, ["value"]));
   const color = LIMITLESS_CHART_COLORS[lift];
 
-  const lastIndex = showPr
-    ? [...data]
-        .map((point, index) => ({ point, index }))
-        .reverse()
-        .find(({ point }) => typeof point.value === "number")?.index
-    : undefined;
+  const prIndex = showPr ? findE1rmPrIndex(data) : undefined;
   const chartData = withChartAxisIndex(data);
 
   return (
     <ResponsiveContainer width="100%" height="100%">
-      <LineChart data={chartData} margin={{ ...CHART_MARGIN, top: 28 }}>
+      <LineChart
+        data={chartData}
+        margin={showPr ? CHART_MARGIN_WITH_PR : { ...CHART_MARGIN, top: 28 }}
+      >
         <CartesianGrid {...CHART_GRID} />
         <XAxis {...weekAxisProps(data)} />
         <YAxis {...weightYAxisProps(domain)} />
         <Tooltip
+          {...E1RM_TOOLTIP_PROPS}
           content={<StatisticsChartTooltip />}
           formatter={(value) => [`${value} kg`, "e1RM"]}
         />
@@ -139,28 +147,19 @@ export function LiftE1rmChart({
           dataKey="value"
           name="e1RM"
           stroke={color}
+          activeDot={createE1rmActiveDot(color)}
           dot={
-            showPr && lastIndex !== undefined
+            showPr && prIndex !== undefined
               ? (props) => {
                   const { cx, cy, index, payload } = props;
-                  if (index !== lastIndex || cx === undefined || cy === undefined) {
-                    return <g />;
+                  if (index !== prIndex || cx === undefined || cy === undefined) {
+                    return null;
                   }
 
                   const value = payload?.value;
-                  if (typeof value !== "number") return <g />;
+                  if (typeof value !== "number") return null;
 
-                  return (
-                    <g>
-                      <circle cx={cx} cy={cy} r={4} fill={color} />
-                      <foreignObject x={cx - 42} y={cy - 38} width={84} height={28}>
-                        <div className="flex items-center justify-center gap-1 rounded-full border border-app-border bg-app-surface-elevated px-2 py-1 text-[10px] font-semibold text-app-text shadow-[0_8px_24px_rgba(0,0,0,0.3)]">
-                          <Star className="h-3 w-3" style={{ color }} fill={color} />
-                          <span>PR {value} kg</span>
-                        </div>
-                      </foreignObject>
-                    </g>
-                  );
+                  return renderE1rmPrBadge({ cx, cy, value, color });
                 }
               : false
           }
@@ -194,7 +193,12 @@ export function MiniMetricChart({
       <ResponsiveContainer width="100%" height="100%">
         {type === "bar" ? (
           <BarChart data={data} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
-            <Bar dataKey="value" fill={color} radius={[3, 3, 0, 0]} />
+            <Bar
+              {...BAR_PROPS}
+              dataKey="value"
+              fill={color}
+              radius={[3, 3, 0, 0]}
+            />
           </BarChart>
         ) : type === "area" ? (
           <AreaChart data={data} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
@@ -206,15 +210,16 @@ export function MiniMetricChart({
               fillOpacity={0.12}
               strokeWidth={2}
               dot={false}
+              isAnimationActive={false}
+              animationDuration={0}
             />
           </AreaChart>
         ) : (
           <LineChart data={data} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
             <Line
-              type="monotone"
+              {...LINE_PROPS}
               dataKey="value"
               stroke={color}
-              strokeWidth={2}
               dot={series.length <= 8}
               activeDot={false}
             />

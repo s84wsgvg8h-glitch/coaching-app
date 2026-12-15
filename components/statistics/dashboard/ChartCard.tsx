@@ -9,14 +9,9 @@ import {
 } from "@/lib/statisticsChartOverlay";
 import {
   E1RM_CHART_MODE_OPTIONS,
+  formatE1rmChartStatusLine,
   type E1rmChartMode,
 } from "@/lib/statisticsE1rm";
-import type { LiftVariantFilter } from "@/lib/statisticsLiftCatalog";
-
-const VARIANT_OPTIONS: Array<{ value: LiftVariantFilter; label: string }> = [
-  { value: "competition", label: "Competition only" },
-  { value: "all_variants", label: "Alle varianten" },
-];
 
 type ChartCardProps = {
   title: string;
@@ -34,8 +29,6 @@ type ChartCardProps = {
   supportsOverlay?: boolean;
   chartMode?: E1rmChartMode;
   onChartModeChange?: (mode: E1rmChartMode) => void;
-  variantFilter?: LiftVariantFilter;
-  onVariantFilterChange?: (value: LiftVariantFilter) => void;
 };
 
 function MenuSection({ label }: { label: string }) {
@@ -84,8 +77,6 @@ export default function ChartCard({
   supportsOverlay = false,
   chartMode,
   onChartModeChange,
-  variantFilter,
-  onVariantFilterChange,
 }: ChartCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -108,27 +99,18 @@ export default function ChartCard({
     (option) => !overlayExclude.includes(option.value),
   );
 
-  const modeLabel = chartMode
-    ? E1RM_CHART_MODE_OPTIONS.find((option) => option.value === chartMode)?.label
-    : null;
-  const variantLabel = variantFilter
-    ? VARIANT_OPTIONS.find((option) => option.value === variantFilter)?.label
-    : null;
-
-  const settingsHint = [modeLabel, variantLabel]
-    .filter(Boolean)
-    .join(" · ");
+  // One compact status line when mode controls are active; otherwise subtitle.
+  const statusLine = chartMode
+    ? formatE1rmChartStatusLine(chartMode)
+    : subtitle || null;
 
   const body = (
     <div className="min-w-0 rounded-2xl border border-app-border bg-app-surface p-4 transition-colors hover:border-app-border-strong">
       <div className="mb-3 flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1 pr-2">
           <h3 className="truncate text-[15px] font-semibold tracking-tight text-app-text">{title}</h3>
-          {subtitle ? (
-            <p className="mt-1 text-xs text-app-muted">{subtitle}</p>
-          ) : null}
-          {settingsHint ? (
-            <p className="mt-1 text-[11px] text-app-muted">{settingsHint}</p>
+          {statusLine ? (
+            <p className="mt-1 text-xs text-app-muted">{statusLine}</p>
           ) : null}
           {supportsOverlay && overlayMetric !== "none" ? (
             <p className="mt-1 text-[11px] text-orange-400">
@@ -159,23 +141,6 @@ export default function ChartCard({
                         active={chartMode === option.value}
                         onClick={() => {
                           onChartModeChange(option.value);
-                          setMenuOpen(false);
-                        }}
-                      >
-                        {option.label}
-                      </MenuItem>
-                    ))}
-                  </>
-                ) : null}
-                {onVariantFilterChange && variantFilter ? (
-                  <>
-                    <MenuSection label="Lift variant" />
-                    {VARIANT_OPTIONS.map((option) => (
-                      <MenuItem
-                        key={option.value}
-                        active={variantFilter === option.value}
-                        onClick={() => {
-                          onVariantFilterChange(option.value);
                           setMenuOpen(false);
                         }}
                       >
@@ -281,7 +246,7 @@ export default function ChartCard({
           <div className="mb-3 flex items-center justify-between">
             <div>
               <h3 className="text-[17px] font-semibold tracking-tight text-app-text">{title}</h3>
-              {subtitle ? <p className="text-sm text-app-muted">{subtitle}</p> : null}
+              {statusLine ? <p className="text-sm text-app-muted">{statusLine}</p> : null}
             </div>
             <button
               type="button"

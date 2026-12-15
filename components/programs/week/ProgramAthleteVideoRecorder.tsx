@@ -1,6 +1,8 @@
 "use client";
 
 import { createPortal } from "react-dom";
+import NativeVideoSourceSheet from "@/components/native/NativeVideoSourceSheet";
+import { isNativeCapacitorPlatform } from "@/lib/nativePlatform";
 import { normalizeExerciseName } from "@/lib/programWeek/exerciseUtils";
 import { type VideoRecorderTarget } from "@/lib/programWeek/types";
 
@@ -43,6 +45,9 @@ export type ProgramAthleteVideoRecorderProps = {
   trimmingVideo: boolean;
   uploadingVideoSetKey: string;
   saveRecordedVideo: () => void;
+  nativeSourceSheetOpen: boolean;
+  dismissNativeSourceSheet: () => void;
+  acceptNativeVideoFile: (file: File) => void;
 };
 
 export default function ProgramAthleteVideoRecorder({
@@ -84,10 +89,29 @@ export default function ProgramAthleteVideoRecorder({
   trimmingVideo,
   uploadingVideoSetKey,
   saveRecordedVideo,
+  nativeSourceSheetOpen,
+  dismissNativeSourceSheet,
+  acceptNativeVideoFile,
 }: ProgramAthleteVideoRecorderProps) {
-  if (!isOpen || typeof document === "undefined") return null;
+  if (typeof document === "undefined") return null;
+  if (!isOpen && !nativeSourceSheetOpen) return null;
 
-  return createPortal(
+  const sheetTitle = videoRecorderTarget
+    ? `${normalizeExerciseName(videoRecorderTarget.exercise.name) || "Oefening"} · set ${videoRecorderTarget.setNumber}`
+    : "Video opnemen";
+  const showInAppRecorder =
+    isOpen && (Boolean(recordedVideoUrl) || !isNativeCapacitorPlatform());
+
+  return (
+    <>
+      <NativeVideoSourceSheet
+        open={nativeSourceSheetOpen}
+        title={sheetTitle}
+        onClose={dismissNativeSourceSheet}
+        onFile={acceptNativeVideoFile}
+      />
+      {showInAppRecorder
+        ? createPortal(
     <div className="fixed inset-0 isolate z-[9999] touch-manipulation overscroll-none bg-black text-white">
       {!recordedVideoUrl && (
         <div
@@ -430,5 +454,8 @@ export default function ProgramAthleteVideoRecorder({
       )}
     </div>,
     document.body,
+  )
+        : null}
+    </>
   );
 }

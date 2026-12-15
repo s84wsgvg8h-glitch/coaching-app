@@ -4,18 +4,133 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
-import { getNavGroups, isActiveNavPath } from "@/lib/navigation";
+import { getNavGroups, isActiveNavPath, type NavLink } from "@/lib/navigation";
 import {
   CHAT_UNREAD_CHANGED_EVENT,
   getUnreadMessageCount,
 } from "@/lib/chatUnread";
 import { getChatReturnRoute } from "@/lib/chatNavigation";
 import { useAuth } from "@/components/AuthProvider";
+import LimitlessLogo from "@/components/brand/LimitlessLogo";
 import { deferEffectUpdate } from "@/lib/deferEffectUpdate";
 
 type AppSidebarProps = {
   className?: string;
 };
+
+function AppSidebarLink({
+  item,
+  pathname,
+  href,
+  nested = false,
+  variant,
+  onNavigate,
+}: {
+  item: NavLink;
+  pathname: string;
+  href: string;
+  nested?: boolean;
+  variant: "rail" | "sheet";
+  onNavigate?: () => void;
+}) {
+  const active = isActiveNavPath(pathname, item.href);
+
+  if (variant === "sheet") {
+    return (
+      <Link
+        href={href}
+        onClick={onNavigate}
+        aria-current={active ? "page" : undefined}
+        className={`apple-group-row min-w-0 overflow-hidden ${
+          nested ? "min-h-11" : ""
+        } ${active ? "bg-app-surface-hover" : ""}`}
+        style={nested ? { paddingLeft: 40 } : undefined}
+      >
+        <span
+          className={`relative ui-sidebar-icon shrink-0 ${
+            active ? "ui-sidebar-icon-active" : ""
+          }`}
+        >
+          {item.icon}
+          {item.badge !== undefined && item.badge > 0 && (
+            <span className="absolute -right-1 -top-1 flex h-[16px] min-w-[16px] items-center justify-center rounded-full bg-app-destructive px-1 text-[9px] font-semibold text-white">
+              {item.badge}
+            </span>
+          )}
+        </span>
+        <div className="min-w-0">
+          <p className={`font-medium tracking-tight ${nested ? "truncate" : ""}`}>
+            {item.title}
+          </p>
+          <p className="truncate text-xs text-app-muted">{item.description}</p>
+        </div>
+      </Link>
+    );
+  }
+
+  return (
+    <Link
+      href={href}
+      title={item.title}
+      aria-current={active ? "page" : undefined}
+      className={`ui-sidebar-item relative flex min-w-0 items-center gap-3 px-2.5 py-2 transition-all duration-200 app-focus-ring ${
+        nested ? "min-h-11 group-hover:pl-9" : ""
+      } ${active ? "ui-sidebar-item-active" : ""}`}
+    >
+      <div className="relative shrink-0">
+        <div className={`ui-sidebar-icon ${active ? "ui-sidebar-icon-active" : ""}`}>
+          {item.icon}
+        </div>
+        {item.badge !== undefined && item.badge > 0 && (
+          <div className="absolute -right-1 -top-1 flex h-[16px] min-w-[16px] items-center justify-center rounded-full bg-app-destructive px-1 text-[9px] font-semibold text-white">
+            {item.badge}
+          </div>
+        )}
+      </div>
+      <div className="min-w-0 flex-1 overflow-hidden opacity-0 transition-all duration-200 group-hover:opacity-100">
+        <h3 className="truncate text-sm font-medium tracking-tight">{item.title}</h3>
+        <p className="truncate text-xs text-app-muted">{item.description}</p>
+      </div>
+    </Link>
+  );
+}
+
+function AppSidebarBranch({
+  item,
+  pathname,
+  resolveHref,
+  variant,
+  onNavigate,
+}: {
+  item: NavLink;
+  pathname: string;
+  resolveHref: (href: string) => string;
+  variant: "rail" | "sheet";
+  onNavigate?: () => void;
+}) {
+  return (
+    <>
+      <AppSidebarLink
+        item={item}
+        pathname={pathname}
+        href={resolveHref(item.href)}
+        variant={variant}
+        onNavigate={onNavigate}
+      />
+      {item.children?.map((child) => (
+        <AppSidebarLink
+          key={child.href}
+          item={child}
+          pathname={pathname}
+          href={resolveHref(child.href)}
+          nested
+          variant={variant}
+          onNavigate={onNavigate}
+        />
+      ))}
+    </>
+  );
+}
 
 export default function AppSidebar({ className = "" }: AppSidebarProps) {
   const pathname = usePathname();
@@ -117,14 +232,10 @@ export default function AppSidebar({ className = "" }: AppSidebarProps) {
       >
         <Link
           href="/dashboard"
-          className="mb-3 flex items-center justify-center gap-2 px-1 group-hover:justify-start"
+          aria-label="Limitless"
+          className="mb-3 flex min-h-11 items-center overflow-hidden"
         >
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-app-accent/30 bg-app-accent/10 text-[11px] font-bold tracking-tight text-app-accent shadow-[0_0_20px_rgba(79,140,255,0.15)]">
-            LC
-          </span>
-          <span className="truncate text-[13px] font-semibold tracking-tight text-app-text opacity-0 transition-opacity duration-200 group-hover:opacity-100">
-            Limitless
-          </span>
+          <LimitlessLogo className="h-auto w-[12.75rem] max-w-none shrink-0" />
         </Link>
 
         <nav className="flex flex-1 flex-col gap-2 overflow-y-auto">
@@ -186,47 +297,16 @@ export default function AppSidebar({ className = "" }: AppSidebarProps) {
           </Link>
         </div>
 
-          <div className="space-y-0.5">
-          {navLinks.map((item) => {
-                  const active = isActiveNavPath(pathname, item.href);
-                  const href = resolveNavHref(item.href);
-
-                  return (
-                    <Link
-                      key={item.href}
-                      href={href}
-                      title={item.title}
-                      className={`ui-sidebar-item relative flex items-center gap-3 px-2.5 py-2 transition-all duration-200 app-focus-ring ${
-                        active ? "ui-sidebar-item-active" : ""
-                      }`}
-                    >
-                      <div className="relative shrink-0">
-                        <div
-                          className={`ui-sidebar-icon ${
-                            active ? "ui-sidebar-icon-active" : ""
-                          }`}
-                        >
-                          {item.icon}
-                        </div>
-
-                        {item.badge !== undefined && item.badge > 0 && (
-                          <div className="absolute -right-1 -top-1 flex h-[16px] min-w-[16px] items-center justify-center rounded-full bg-app-destructive px-1 text-[9px] font-semibold text-white">
-                            {item.badge}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="min-w-0 flex-1 overflow-hidden opacity-0 transition-all duration-200 group-hover:opacity-100">
-                        <h3 className="truncate text-sm font-medium tracking-tight">
-                          {item.title}
-                        </h3>
-                        <p className="truncate text-xs text-app-muted">
-                          {item.description}
-                        </p>
-                      </div>
-                    </Link>
-                  );
-                })}
+          <div className="min-w-0 space-y-0.5 overflow-x-hidden">
+            {navLinks.map((item) => (
+              <AppSidebarBranch
+                key={item.href}
+                item={item}
+                pathname={pathname}
+                resolveHref={resolveNavHref}
+                variant="rail"
+              />
+            ))}
           </div>
 
           <button
@@ -326,43 +406,19 @@ export default function AppSidebar({ className = "" }: AppSidebarProps) {
                 </Link>
               </div>
 
-              <nav className="apple-group">
+              <nav className="apple-group min-w-0 overflow-x-hidden">
                 {navLinks
                   .filter((item) => item.href !== "/profile")
-                  .map((item) => {
-                    const active = isActiveNavPath(pathname, item.href);
-                    const href = resolveNavHref(item.href);
-
-                    return (
-                      <Link
-                        key={item.href}
-                        href={href}
-                        onClick={() => setMenuOpen(false)}
-                        className={`apple-group-row ${
-                          active ? "bg-app-surface-hover" : ""
-                        }`}
-                      >
-                        <span
-                          className={`relative ui-sidebar-icon ${
-                            active ? "ui-sidebar-icon-active" : ""
-                          }`}
-                        >
-                          {item.icon}
-                          {item.badge !== undefined && item.badge > 0 && (
-                            <span className="absolute -right-1 -top-1 flex h-[16px] min-w-[16px] items-center justify-center rounded-full bg-app-destructive px-1 text-[9px] font-semibold text-white">
-                              {item.badge}
-                            </span>
-                          )}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="font-medium tracking-tight">{item.title}</p>
-                          <p className="truncate text-xs text-app-muted">
-                            {item.description}
-                          </p>
-                        </div>
-                      </Link>
-                    );
-                  })}
+                  .map((item) => (
+                    <AppSidebarBranch
+                      key={item.href}
+                      item={item}
+                      pathname={pathname}
+                      resolveHref={resolveNavHref}
+                      variant="sheet"
+                      onNavigate={() => setMenuOpen(false)}
+                    />
+                  ))}
               </nav>
             </div>
 
