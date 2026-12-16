@@ -1,4 +1,7 @@
-import { uploadChatMediaViaSupabase } from "@/lib/chatMediaSupabaseUpload";
+import {
+  uploadChatMediaViaSupabase,
+  type ChatUploadOptions,
+} from "@/lib/chatMediaSupabaseUpload";
 import { getReplyText, type ChatMessage } from "@/lib/chatUtils";
 import { isMobileUploadClient } from "@/lib/nativeKeyboard";
 import { uploadFileViaApi } from "@/lib/storage/clientUpload";
@@ -6,7 +9,11 @@ import type { StorageUploadResult } from "@/lib/storage/types";
 import { supabase } from "@/lib/supabaseClient";
 import type { StorageMetadataFields } from "@/lib/storage/types";
 
+export type { ChatUploadOptions };
+
 const MAX_SIZE_MB = 100;
+export const CHAT_MEDIA_MAX_SIZE_MB = MAX_SIZE_MB;
+export const CHAT_MEDIA_MAX_SELECTION = 30;
 
 const VIDEO_EXTENSIONS = new Set(["mp4", "mov", "m4v", "3gp", "webm", "mkv"]);
 const IMAGE_EXTENSIONS = new Set(["jpg", "jpeg", "png", "gif", "webp", "heic", "heif"]);
@@ -64,6 +71,47 @@ export function getChatMediaFileType(file: File): ChatMediaFileType | null {
   return null;
 }
 
+export function isAbortError(error: unknown) {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { name?: unknown }).name === "AbortError"
+  );
+}
+
+/** Split a picker/drop/paste selection into sendable photos/videos and user-facing rejections. */
+export function splitChatMediaSelection(
+  files: Iterable<File> | ArrayLike<File> | null | undefined,
+  alreadySelected = 0,
+) {
+  const accepted: File[] = [];
+  const rejected: string[] = [];
+  const maxSizeBytes = MAX_SIZE_MB * 1024 * 1024;
+
+  for (const file of Array.from(files ?? [])) {
+    const type = getChatMediaFileType(file);
+    if (type !== "image" && type !== "video") {
+      rejected.push(`${file.name || "Bestand"} is geen foto of video.`);
+      continue;
+    }
+    if (file.size > maxSizeBytes) {
+      rejected.push(
+        `${file.name || "Bestand"} is groter dan ${MAX_SIZE_MB} MB.`,
+      );
+      continue;
+    }
+    if (alreadySelected + accepted.length >= CHAT_MEDIA_MAX_SELECTION) {
+      rejected.push(
+        `Je kunt maximaal ${CHAT_MEDIA_MAX_SELECTION} foto's of video's tegelijk sturen.`,
+      );
+      break;
+    }
+    accepted.push(file);
+  }
+
+  return { accepted, rejected };
+}
+
 /**
  * iOS gallery/camera files often miss MIME type. Avoid reading large files fully
  * into memory — wrap the existing blob with corrected metadata when possible.
@@ -110,10 +158,15 @@ export async function normalizeChatMediaFile(file: File): Promise<File> {
 async function uploadNormalizedChatMedia(
   userId: string,
   normalizedFile: File,
+  options: ChatUploadOptions,
 ): Promise<{ result: StorageUploadResult | null; error: Error | null }> {
   try {
     if (isMobileUploadClient()) {
-      const result = await uploadChatMediaViaSupabase(userId, normalizedFile);
+      const result = await uploadChatMediaViaSupabase(
+        userId,
+        normalizedFile,
+        options,
+      );
       return { result, error: null };
     }
 
@@ -122,6 +175,13 @@ async function uploadNormalizedChatMedia(
       filename: normalizedFile.name,
       uploadType: "chat-media",
     });
+
+    if (options.signal?.aborted) {
+      return {
+        result: null,
+        error: new DOMException("Upload geannuleerd", "AbortError"),
+      };
+    }
 
     if (apiResult.error || !apiResult.url) {
       return {
@@ -139,7 +199,11 @@ async function uploadNormalizedChatMedia(
   }
 }
 
-export async function uploadChatMedia(userId: string, file: File) {
+export async function uploadChatMedia(
+  userId: string,
+  file: File,
+  options: ChatUploadOptions = {},
+) {
   let normalizedFile: File;
   try {
     normalizedFile = await normalizeChatMediaFile(file);
@@ -179,6 +243,7 @@ export async function uploadChatMedia(userId: string, file: File) {
   const { result, error } = await uploadNormalizedChatMedia(
     userId,
     normalizedFile,
+    options,
   );
 
   if (error || !result?.url) {

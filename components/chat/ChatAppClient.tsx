@@ -13,10 +13,14 @@ import {
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
+  BarChart3,
   BellOff,
   Camera,
-  Home,
+  ChevronDown,
   ClipboardList,
+  Home,
+  Image as ImageIcon,
+  ImagePlus,
   MessageCircle,
   MoreVertical,
   Pin,
@@ -66,10 +70,19 @@ import {
 import {
   getChatMediaFileType,
   insertChatMediaMessage,
+  splitChatMediaSelection,
   uploadChatAudio,
-  uploadChatMedia,
 } from "@/lib/chatMedia";
-import { toStorageMetadata } from "@/lib/storage/types";
+import {
+  resolveChatMediaSrc,
+  withVideoPosterFrame,
+} from "@/lib/chatLocalMedia";
+import {
+  pendingUploadToMessage,
+  useChatMediaUploads,
+} from "@/hooks/useChatMediaUploads";
+import ChatPendingMediaOverlay from "@/components/chat/ChatPendingMediaOverlay";
+import type { ChatMediaComposerItem } from "@/components/chat/ChatMediaComposer";
 import {
   markConversationAsRead,
   notifyChatUnreadChanged,
@@ -335,8 +348,30 @@ export default function ChatAppClient() {
     Record<string, { name: string; avatar_url: string | null }>
   >({});
   const [mediaCaptureOpen, setMediaCaptureOpen] = useState(false);
-  const [pendingMediaFile, setPendingMediaFile] = useState<File | null>(null);
+  const [mediaComposer, setMediaComposer] = useState<{
+    key: string;
+    files: File[];
+  } | null>(null);
   const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [mediaDragActive, setMediaDragActive] = useState(false);
+  const mediaDragDepthRef = useRef(0);
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
+  const [unseenIncomingCount, setUnseenIncomingCount] = useState(0);
+  const activeCacheKeyRef = useRef("");
+  const mediaUploads = useChatMediaUploads({
+    userId,
+    onSent: (sentMessage, upload) => {
+      if (getCachedChatMessages(upload.cacheKey)) {
+        appendCachedChatMessage(upload.cacheKey, sentMessage);
+      }
+      if (upload.cacheKey === activeCacheKeyRef.current) {
+        setMessages((current) => upsertMessage(current, sentMessage));
+      }
+    },
+    onFailed: (upload) => {
+      showAppToast(upload.error || "Versturen mislukt");
+    },
+  });
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [coachFormOpen, setCoachFormOpen] = useState(false);
   const [newChatMenuOpen, setNewChatMenuOpen] = useState(false);
@@ -544,6 +579,10 @@ export default function ChatAppClient() {
     // group details and recent messages in parallel with the chat list.
     isInitialScrollRef.current = true;
     shouldStickToBottomRef.current = true;
+    deferEffectUpdate(() => {
+      setShowJumpToBottom(false);
+      setUnseenIncomingCount(0);
+    });
     void switchConversation(activeRoute);
   }, [activeRoute.id, activeRoute.type, userId]);
 
@@ -927,6 +966,30 @@ export default function ChatAppClient() {
     ) {
       void loadOlderMessages();
     }
+
+    const farFromBottom = distanceFromBottom > 320;
+    setShowJumpToBottom((current) =>
+      current === farFromBottom ? current : farFromBottom,
+    );
+    if (distanceFromBottom < 120) {
+      setUnseenIncomingCount((current) => (current === 0 ? current : 0));
+    }
+  }
+
+  function jumpToBottom() {
+    const container = messagesContainerRef.current;
+    setUnseenIncomingCount(0);
+    setShowJumpToBottom(false);
+    if (!container) return;
+
+    const distance =
+      container.scrollHeight - container.scrollTop - container.clientHeight;
+    if (distance > container.clientHeight * 1.5) {
+      forceScrollToBottom();
+      return;
+    }
+    shouldStickToBottomRef.current = true;
+    container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
   }
 
   async function syncMessageReactions(loadedMessages: ChatMessage[]) {
@@ -1588,111 +1651,71 @@ export default function ChatAppClient() {
     );
   }
 
-  async function sendMediaFile(
-    file: File,
-    caption = "",
+  function queueMediaFiles(
+    items: ChatMediaComposerItem[],
     replyOverride?: ChatMessage | null,
   ) {
     if (!userId || (!activeUserId && !activeGroupId)) {
       showAppToast("Open eerst een chatgesprek.");
       return;
     }
-    if (uploadingMedia) return;
     if (!canSendMessages) {
       showAppToast("Alleen beheerders kunnen berichten sturen in deze groep.");
       return;
     }
 
-    const mediaType = getChatMediaFileType(file);
+    const cacheKey = getActiveConversationCacheKey();
+    const target = activeGroupId
+      ? { groupId: activeGroupId }
+      : { receiverId: activeUserId };
+    const reply = replyOverride ?? replyingTo;
 
-    if (!mediaType) {
+    const queued = mediaUploads.enqueue(
+      items.map((item, index) => ({
+        file: item.file,
+        caption: item.caption,
+        replyTo: index === 0 ? reply : null,
+        cacheKey,
+        target,
+      })),
+    );
+
+    if (queued.length === 0) {
       showAppToast("Kies een foto of video");
       return;
     }
 
-    const reply = replyOverride ?? replyingTo;
-
-    const optimisticId = crypto.randomUUID();
-    const optimisticUrl = URL.createObjectURL(file);
-    const createdAt = new Date().toISOString();
-    const optimisticMessage: ChatMessage = {
-      id: optimisticId,
-      sender_id: userId,
-      receiver_id: activeUserId || null,
-      group_id: activeGroupId || null,
-      body: caption.trim() || null,
-      file_url: optimisticUrl,
-      file_type: mediaType,
-      created_at: createdAt,
-      read_at: null,
-      reply_to_body: reply ? getReplyText(reply) : null,
-      reply_to_file_type: reply?.file_type || null,
-      reply_to_sender_id: reply?.sender_id || null,
-    };
-
-    setMessages((current) => [...current, optimisticMessage]);
+    const last = queued[queued.length - 1];
     updateSidebarAfterMessage(
-      getMessagePreview(optimisticMessage, userId),
-      createdAt,
+      getMessagePreview(pendingUploadToMessage(last, userId), userId),
+      last.createdAt,
     );
     setReplyingTo(null);
-    setPendingMediaFile(null);
     forceScrollToBottom();
+  }
 
-    setUploadingMedia(true);
-
-    try {
-      const { url, fileType, storage, error: uploadError } = await uploadChatMedia(
-        userId,
-        file,
-      );
-
-      if (uploadError || !url || !fileType) {
-        setMessages((current) => current.filter((message) => message.id !== optimisticId));
-        URL.revokeObjectURL(optimisticUrl);
-        showAppToast(uploadError?.message || "Upload mislukt");
-        return;
-      }
-
-      const { data: inserted, error } = await insertChatMediaMessage({
-        userId,
-        fileUrl: url,
-        fileType,
-        caption,
-        groupId: activeGroupId || undefined,
-        receiverId: activeUserId || undefined,
-        replyTo: reply,
-        storage: storage ? toStorageMetadata(storage) : null,
-      });
-
-      if (error) {
-        setMessages((current) => current.filter((message) => message.id !== optimisticId));
-        URL.revokeObjectURL(optimisticUrl);
-        showAppToast(error.message || "Versturen mislukt");
-        return;
-      }
-
-      URL.revokeObjectURL(optimisticUrl);
-      const confirmedMessage: ChatMessage = {
-        ...optimisticMessage,
-        id: (inserted as { id: string } | null)?.id ?? optimisticId,
-        file_url: url,
-        file_type: fileType,
-      };
-      setMessages((current) =>
-        upsertMessage(
-          current.filter((message) => message.id !== optimisticId),
-          confirmedMessage,
-        ),
-      );
-      const mediaCacheKey = getActiveConversationCacheKey();
-      if (mediaCacheKey) {
-        removeCachedChatMessage(mediaCacheKey, optimisticId);
-        appendCachedChatMessage(mediaCacheKey, confirmedMessage);
-      }
-    } finally {
-      setUploadingMedia(false);
+  async function sendMediaFile(
+    file: File,
+    caption = "",
+    replyOverride?: ChatMessage | null,
+  ) {
+    if (!getChatMediaFileType(file)) {
+      showAppToast("Kies een foto of video");
+      return;
     }
+    queueMediaFiles([{ file, caption }], replyOverride);
+  }
+
+  function openMediaComposer(files: FileList | File[] | null | undefined) {
+    const { accepted, rejected } = splitChatMediaSelection(files);
+    if (rejected.length > 0) showAppToast(rejected[0]);
+    if (accepted.length === 0) return;
+    setAttachMenuOpen(false);
+    setMediaComposer({ key: crypto.randomUUID(), files: accepted });
+  }
+
+  function closeMediaComposer() {
+    setMediaComposer(null);
   }
 
   async function sendCoachVideoFeedback(
@@ -2004,15 +2027,55 @@ export default function ChatAppClient() {
   }
 
   function handleAttachFiles(files: FileList | null) {
-    const file = files?.[0];
-
-    if (!file) return;
-
-    setPendingMediaFile(file);
+    openMediaComposer(files);
 
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
+  }
+
+  function dragHasFiles(event: React.DragEvent<HTMLElement>) {
+    return Array.from(event.dataTransfer?.types ?? []).includes("Files");
+  }
+
+  function handleMediaDragEnter(event: React.DragEvent<HTMLElement>) {
+    if (!dragHasFiles(event) || !canSendMessages) return;
+    event.preventDefault();
+    mediaDragDepthRef.current += 1;
+    setMediaDragActive(true);
+  }
+
+  function handleMediaDragOver(event: React.DragEvent<HTMLElement>) {
+    if (!dragHasFiles(event) || !canSendMessages) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  }
+
+  function handleMediaDragLeave(event: React.DragEvent<HTMLElement>) {
+    if (!dragHasFiles(event)) return;
+    mediaDragDepthRef.current = Math.max(0, mediaDragDepthRef.current - 1);
+    if (mediaDragDepthRef.current === 0) setMediaDragActive(false);
+  }
+
+  function handleMediaDrop(event: React.DragEvent<HTMLElement>) {
+    if (!dragHasFiles(event)) return;
+    event.preventDefault();
+    mediaDragDepthRef.current = 0;
+    setMediaDragActive(false);
+    if (!canSendMessages) return;
+    openMediaComposer(event.dataTransfer.files);
+  }
+
+  function handleComposerPaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const pastedFiles = Array.from(event.clipboardData?.files ?? []).filter(
+      (file) => {
+        const type = getChatMediaFileType(file);
+        return type === "image" || type === "video";
+      },
+    );
+    if (pastedFiles.length === 0) return;
+    event.preventDefault();
+    openMediaComposer(pastedFiles);
   }
 
   function getEntryConversationTarget(entry: ChatListEntry) {
@@ -2215,6 +2278,7 @@ export default function ChatAppClient() {
   }
 
   function openMessageMenuFromElement(msg: ChatMessage, element: HTMLElement) {
+    if (mediaUploads.uploadsById.has(msg.id)) return;
     setMessageMenu({ message: msg, anchorRect: element.getBoundingClientRect() });
   }
 
@@ -2771,7 +2835,29 @@ export default function ChatAppClient() {
     return `${names.slice(0, 2).join(", ")}, +${names.length - 2}`;
   }, [groupMemberNames]);
 
-  const visibleMessages = messages;
+  const activeConversationCacheKey = getActiveConversationCacheKey();
+
+  useEffect(() => {
+    activeCacheKeyRef.current = activeConversationCacheKey;
+  }, [activeConversationCacheKey]);
+
+  const visibleMessages = useMemo(() => {
+    const pending = mediaUploads.uploads.filter(
+      (upload) => upload.cacheKey === activeConversationCacheKey,
+    );
+    if (pending.length === 0 || !userId) return messages;
+    return [
+      ...messages,
+      ...pending.map((upload) => pendingUploadToMessage(upload, userId)),
+    ];
+  }, [messages, mediaUploads.uploads, activeConversationCacheKey, userId]);
+
+  const pendingUploadCount = mediaUploads.uploads.length;
+  useLayoutEffect(() => {
+    if (pendingUploadCount > 0 && shouldStickToBottomRef.current) {
+      scrollToBottomInstant();
+    }
+  }, [pendingUploadCount]);
 
   const pinnedMessage = useMemo(() => {
     const pinnedId = currentConversationSettings?.pinned_message_id;
@@ -3027,6 +3113,9 @@ export default function ChatAppClient() {
 
             if (incoming.sender_id !== userId) {
               scheduleActiveMarkReadRef.current();
+              if (!shouldStickToBottomRef.current) {
+                setUnseenIncomingCount((current) => current + 1);
+              }
             }
           }
 
@@ -3666,6 +3755,40 @@ export default function ChatAppClient() {
               )}
 
               <div
+                className="relative flex min-h-0 flex-1 flex-col"
+                onDragEnter={handleMediaDragEnter}
+                onDragOver={handleMediaDragOver}
+                onDragLeave={handleMediaDragLeave}
+                onDrop={handleMediaDrop}
+              >
+              {mediaDragActive ? (
+                <div className="chat-drop-overlay" aria-hidden="true">
+                  <div className="chat-drop-overlay__card">
+                    <ImagePlus className="h-7 w-7" />
+                    <p>Laat los om foto&apos;s of video&apos;s te sturen</p>
+                  </div>
+                </div>
+              ) : null}
+              {showJumpToBottom || unseenIncomingCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={jumpToBottom}
+                  className="chat-jump-bottom"
+                  aria-label={
+                    unseenIncomingCount > 0
+                      ? `${unseenIncomingCount} nieuwe berichten, naar beneden`
+                      : "Naar laatste bericht"
+                  }
+                >
+                  <ChevronDown className="h-5 w-5" />
+                  {unseenIncomingCount > 0 ? (
+                    <span className="chat-jump-bottom__badge">
+                      {unseenIncomingCount > 99 ? "99+" : unseenIncomingCount}
+                    </span>
+                  ) : null}
+                </button>
+              ) : null}
+              <div
                 ref={messagesContainerRef}
                 data-chat-scroll="true"
                 onScroll={handleMessagesScroll}
@@ -3704,6 +3827,11 @@ export default function ChatAppClient() {
                   const pollMessage = parsePollMessage(msg.body);
                   const aiAssistantMessage = parseAiAssistantMessage(msg.body);
                   const inlineTimestamp = shouldUseInlineTimestamp(msg, exerciseVideo);
+                  const pendingUpload = mediaUploads.uploadsById.get(msg.id);
+                  const isMediaBubble =
+                    Boolean(msg.file_url) &&
+                    (msg.file_type === "image" || msg.file_type === "video") &&
+                    !exerciseVideo;
                   const mediaOverlayMeta =
                     showTimestamp &&
                     inlineTimestamp &&
@@ -3714,9 +3842,17 @@ export default function ChatAppClient() {
                       <ChatBubbleMeta
                         time={formatMessageTime(msg.created_at)}
                         isMine={isMine}
+                        pending={Boolean(pendingUpload)}
                         overlay
                       />
                     ) : null;
+                  const pendingMediaOverlay = pendingUpload ? (
+                    <ChatPendingMediaOverlay
+                      upload={pendingUpload}
+                      onCancel={() => mediaUploads.cancel(pendingUpload.localId)}
+                      onRetry={() => mediaUploads.retry(pendingUpload.localId)}
+                    />
+                  ) : null;
                   const highlightSearchMatch =
                     Boolean(searchHighlightQuery) &&
                     messageMatchesQuery(msg, searchHighlightQuery);
@@ -3789,7 +3925,7 @@ export default function ChatAppClient() {
                                 isMine
                                   ? "chat-bubble-own"
                                   : "chat-bubble-other"
-                              } ${bubbleRadiusClass}`}
+                              } ${isMediaBubble ? "chat-bubble--media" : ""} ${bubbleRadiusClass}`}
                               onTouchStart={(event) =>
                                 startMessageLongPress(msg, event)
                               }
@@ -3810,7 +3946,7 @@ export default function ChatAppClient() {
                           />
                           {msg.reply_to_body && (
                             <div
-                              className={`mb-2 rounded-xl border-l-4 px-3 py-2 ${
+                              className={`chat-bubble-reply mb-2 rounded-xl border-l-4 px-3 py-2 ${
                                 isMine
                                   ? "border-white/70 bg-white/10"
                                   : "border-app-border bg-app-surface-muted"
@@ -3834,9 +3970,9 @@ export default function ChatAppClient() {
                           )}
 
                           {msg.file_url && msg.file_type === "image" && (
-                            <div className="chat-bubble-media mb-2">
+                            <div className="chat-bubble-media">
                               <img
-                                src={msg.file_url}
+                                src={resolveChatMediaSrc(msg.file_url)}
                                 alt="Gedeelde foto"
                                 loading="lazy"
                                 decoding="async"
@@ -3845,6 +3981,7 @@ export default function ChatAppClient() {
                                 onClick={(event) => event.stopPropagation()}
                                 className="max-h-72 w-full object-cover"
                               />
+                              {pendingMediaOverlay}
                               {mediaOverlayMeta}
                             </div>
                           )}
@@ -3868,7 +4005,7 @@ export default function ChatAppClient() {
                           {msg.file_url && msg.file_type === "video" &&
                             !exerciseVideo &&
                             (isCoachLikeRole(userRole) && !isMine ? (
-                              <div className="chat-bubble-media mb-2">
+                              <div className="chat-bubble-media">
                                 <button
                                   type="button"
                                   onClick={(event) => {
@@ -3882,9 +4019,10 @@ export default function ChatAppClient() {
                                   className="relative block w-full overflow-hidden rounded-[16px] text-left"
                                 >
                                   <video
-                                    src={msg.file_url}
+                                    src={withVideoPosterFrame(msg.file_url)}
                                     preload="metadata"
                                     playsInline
+                                    muted
                                     onLoadedData={handleMediaLoaded}
                                     className="max-h-72 w-full object-cover"
                                   />
@@ -3895,13 +4033,15 @@ export default function ChatAppClient() {
                                 {mediaOverlayMeta}
                               </div>
                             ) : (
-                              <div className="chat-bubble-media mb-2">
+                              <div className="chat-bubble-media">
                                 <ChatPlainVideoMessage
                                   videoUrl={msg.file_url}
                                   title="Video"
                                   onMediaLoaded={handleMediaLoaded}
                                   embedded
+                                  interactive={!pendingUpload}
                                 />
+                                {pendingMediaOverlay}
                                 {mediaOverlayMeta}
                               </div>
                             ))}
@@ -3964,6 +4104,7 @@ export default function ChatAppClient() {
                                 <ChatBubbleMeta
                                   time={formatMessageTime(msg.created_at)}
                                   isMine={isMine}
+                                  pending={Boolean(pendingUpload)}
                                 />
                               </div>
                             ) : highlightSearchMatch ? (
@@ -4020,8 +4161,15 @@ export default function ChatAppClient() {
                 })}
                 <div ref={messagesEndRef} />
               </div>
+              </div>
 
-              <div className="chat-compose-stack shrink-0">
+              <div
+                className="chat-compose-stack shrink-0"
+                onDragEnter={handleMediaDragEnter}
+                onDragOver={handleMediaDragOver}
+                onDragLeave={handleMediaDragLeave}
+                onDrop={handleMediaDrop}
+              >
               {typingIndicator ? (
                 <p className="shrink-0 px-4 py-1 text-xs text-app-muted">
                   {typingIndicator.userName} typt...
@@ -4058,6 +4206,7 @@ export default function ChatAppClient() {
                     ref={fileInputRef}
                     type="file"
                     accept="image/*,video/*"
+                    multiple
                     onChange={(event) => handleAttachFiles(event.target.files)}
                     className="hidden"
                   />
@@ -4067,7 +4216,7 @@ export default function ChatAppClient() {
                       <button
                         type="button"
                         onClick={() => setAttachMenuOpen((current) => !current)}
-                        disabled={!canSendMessages || uploadingMedia}
+                        disabled={!canSendMessages}
                         className={`chat-compose-icon-btn ${COMPOSE_HIT_AREA_CLASS} disabled:cursor-not-allowed disabled:opacity-40`}
                         aria-label="Bijlage toevoegen"
                         aria-expanded={attachMenuOpen}
@@ -4090,9 +4239,25 @@ export default function ChatAppClient() {
                                 setAttachMenuOpen(false);
                                 fileInputRef.current?.click();
                               }}
-                              className="chat-menu-item"
+                              className="chat-menu-item chat-attach-item"
                             >
-                              Foto of video
+                              <span className="chat-attach-item__icon chat-attach-item__icon--gallery">
+                                <ImageIcon className="h-4 w-4" />
+                              </span>
+                              Foto&apos;s &amp; video&apos;s
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAttachMenuOpen(false);
+                                setMediaCaptureOpen(true);
+                              }}
+                              className="chat-menu-item chat-attach-item"
+                            >
+                              <span className="chat-attach-item__icon chat-attach-item__icon--camera">
+                                <Camera className="h-4 w-4" />
+                              </span>
+                              Camera
                             </button>
                             {activeGroupId && (
                               <button
@@ -4101,8 +4266,11 @@ export default function ChatAppClient() {
                                   setAttachMenuOpen(false);
                                   setPollCreateOpen(true);
                                 }}
-                                className="chat-menu-item"
+                                className="chat-menu-item chat-attach-item"
                               >
+                                <span className="chat-attach-item__icon chat-attach-item__icon--poll">
+                                  <BarChart3 className="h-4 w-4" />
+                                </span>
                                 Poll
                               </button>
                             )}
@@ -4222,10 +4390,9 @@ export default function ChatAppClient() {
                         sendMessage();
                       }
                     }}
+                    onPaste={handleComposerPaste}
                     placeholder={
-                      uploadingMedia
-                        ? "Media uploaden..."
-                        : programPanelOpen
+                      programPanelOpen
                           ? "Programma geopend..."
                           : bwPanelOpen
                             ? "BW geopend..."
@@ -4247,7 +4414,7 @@ export default function ChatAppClient() {
                                   ? "Agenda geopend..."
                                 : ""
                     }
-                    disabled={!canSendMessages || uploadingMedia}
+                    disabled={!canSendMessages}
                     className="chat-message-input disabled:opacity-60"
                   />
                     </div>
@@ -4257,7 +4424,7 @@ export default function ChatAppClient() {
                     <button
                       type="button"
                       onClick={() => setMediaCaptureOpen(true)}
-                      disabled={!canSendMessages || uploadingMedia}
+                      disabled={!canSendMessages}
                       className={`chat-compose-icon-btn ${COMPOSE_HIT_AREA_CLASS} disabled:cursor-not-allowed disabled:opacity-40 md:hidden`}
                       aria-label="Camera openen"
                     >
@@ -4269,7 +4436,6 @@ export default function ChatAppClient() {
                         type="button"
                         onMouseDown={(event) => event.preventDefault()}
                         onClick={sendMessage}
-                        disabled={uploadingMedia}
                         className={`chat-send-btn ${COMPOSE_HIT_AREA_CLASS} flex h-8 w-8 shrink-0 items-center justify-center disabled:cursor-not-allowed disabled:opacity-40`}
                         aria-label="Verstuur bericht"
                       >
@@ -4446,17 +4612,18 @@ export default function ChatAppClient() {
         onCapture={(file, caption) => {
           void sendMediaFile(file, caption);
         }}
+        onGalleryFiles={openMediaComposer}
       />
 
-      <ChatMediaComposer
-        open={Boolean(pendingMediaFile)}
-        file={pendingMediaFile}
-        uploading={uploadingMedia}
-        onClose={() => setPendingMediaFile(null)}
-        onSend={(file, caption) => {
-          void sendMediaFile(file, caption);
-        }}
-      />
+      {mediaComposer ? (
+        <ChatMediaComposer
+          key={mediaComposer.key}
+          open
+          files={mediaComposer.files}
+          onClose={closeMediaComposer}
+          onSend={(items) => queueMediaFiles(items)}
+        />
+      ) : null}
 
       <ChatListMenuSheet
         open={Boolean(listMenuEntry)}

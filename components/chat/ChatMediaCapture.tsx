@@ -13,6 +13,8 @@ type ChatMediaCaptureProps = {
   open: boolean;
   onClose: () => void;
   onCapture: (file: File, caption: string) => void;
+  /** When set, the gallery button allows multi-select and hands the picks to the album composer. */
+  onGalleryFiles?: (files: File[]) => void;
 };
 
 function getSupportedVideoMimeType() {
@@ -96,6 +98,7 @@ export default function ChatMediaCapture({
   open,
   onClose,
   onCapture,
+  onGalleryFiles,
 }: ChatMediaCaptureProps) {
   const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
@@ -534,7 +537,18 @@ export default function ChatMediaCapture({
   }
 
   function handleGalleryPick(event: React.ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
+    const picked = Array.from(event.target.files ?? []);
+    if (galleryInputRef.current) {
+      galleryInputRef.current.value = "";
+    }
+
+    if (onGalleryFiles && picked.length > 0) {
+      handleClose();
+      onGalleryFiles(picked);
+      return;
+    }
+
+    const file = picked[0];
     if (!file) return;
 
     if (
@@ -546,10 +560,6 @@ export default function ChatMediaCapture({
     }
 
     showPreviewForFile(file);
-
-    if (galleryInputRef.current) {
-      galleryInputRef.current.value = "";
-    }
   }
 
   function handleConfirm() {
@@ -573,6 +583,7 @@ export default function ChatMediaCapture({
         ref={galleryInputRef}
         type="file"
         accept="image/*,video/*"
+        multiple={Boolean(onGalleryFiles)}
         onChange={handleGalleryPick}
         className="hidden"
       />
