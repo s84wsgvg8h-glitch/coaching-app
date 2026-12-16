@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, CheckCheck } from "lucide-react";
+import { Check, CheckCheck, Clock3 } from "lucide-react";
 
 type ChatBubbleMetaProps = {
   time: string;
@@ -8,6 +8,8 @@ type ChatBubbleMetaProps = {
   isRead?: boolean;
   showReadReceipt?: boolean;
   overlay?: boolean;
+  /** Still uploading/sending: WhatsApp-style clock instead of ticks. */
+  pending?: boolean;
 };
 
 export default function ChatBubbleMeta({
@@ -16,6 +18,7 @@ export default function ChatBubbleMeta({
   isRead = false,
   showReadReceipt = false,
   overlay = false,
+  pending = false,
 }: ChatBubbleMetaProps) {
   return (
     <span
@@ -28,7 +31,9 @@ export default function ChatBubbleMeta({
         .join(" ")}
     >
       <span className="chat-message-time">{time}</span>
-      {isMine && showReadReceipt ? (
+      {isMine && pending ? (
+        <Clock3 className="chat-bubble-meta-check" strokeWidth={2.25} aria-label="Wordt verzonden" />
+      ) : isMine && showReadReceipt ? (
         isRead ? (
           <CheckCheck className="chat-bubble-meta-check" strokeWidth={2.25} aria-hidden="true" />
         ) : (
