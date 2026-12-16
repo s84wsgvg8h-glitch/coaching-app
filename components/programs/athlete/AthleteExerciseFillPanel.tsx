@@ -26,6 +26,7 @@ import {
   getAthleteSetInputDisplayValue,
   shouldSkipAthleteGhostBlurSave,
 } from "@/lib/athleteFillPanelGhost";
+import { getCoachWeightDefault } from "@/lib/athleteSetDefaults";
 import { formatProgramDayTitle } from "@/lib/programWeek/weekdayFromTitle";
 
 type AthleteExerciseFillPanelProps = {
@@ -60,7 +61,7 @@ type AthleteExerciseFillPanelProps = {
     setNumber: number,
     field: "reps" | "weight" | "rpe",
     value: string,
-  ) => void;
+  ) => void | Promise<void>;
   isGhostField?: (
     setNumber: number,
     field: "reps" | "weight" | "rpe",
@@ -178,6 +179,7 @@ export default function AthleteExerciseFillPanel({
   choosingVariation = false,
   onChooseVariation,
 }: AthleteExerciseFillPanelProps) {
+  const coachWeightPlaceholder = getCoachWeightDefault(exercise);
   const panelRef = useRef<HTMLElement>(null);
   const dismissHandleRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
@@ -325,10 +327,41 @@ export default function AthleteExerciseFillPanel({
         }
       }
 
-      onSaveSet(setNumber, field, value);
+      void onSaveSet(setNumber, field, value);
     },
     [ghostDisplayCleared, onSaveSet],
   );
+
+  const flushFocusedSetAndClose = useCallback(async () => {
+    const active = document.activeElement as HTMLInputElement | null;
+    const panel = panelRef.current;
+
+    if (
+      active &&
+      panel?.contains(active) &&
+      active.dataset.athleteSetInput === "true" &&
+      active.dataset.setNumber &&
+      active.dataset.athleteField
+    ) {
+      const setNumber = Number(active.dataset.setNumber);
+      const field = active.dataset.athleteField as "reps" | "weight" | "rpe";
+      const key = athleteSetInputKey(setNumber, field);
+      const isGhost = Boolean(isGhostField?.(setNumber, field));
+      const hadClearedGhostDisplay = ghostDisplayCleared.has(key);
+
+      if (
+        !shouldSkipAthleteGhostBlurSave({
+          hadClearedGhostDisplay,
+          value: active.value,
+          isGhost,
+        })
+      ) {
+        await onSaveSet(setNumber, field, active.value);
+      }
+    }
+
+    onClose();
+  }, [ghostDisplayCleared, isGhostField, onClose, onSaveSet]);
 
   const getSetFieldDisplayValue = useCallback(
     (
@@ -426,7 +459,9 @@ export default function AthleteExerciseFillPanel({
       panel!.style.transition = "transform 0.22s ease";
       if (deltaY > 72 && body!.scrollTop <= 2) {
         panel!.style.transform = "translateY(100%)";
-        window.setTimeout(onClose, 180);
+        window.setTimeout(() => {
+          void flushFocusedSetAndClose();
+        }, 180);
         return;
       }
 
@@ -445,7 +480,7 @@ export default function AthleteExerciseFillPanel({
       panel.removeEventListener("touchcancel", onTouchEnd);
       resetTransform();
     };
-  }, [onClose]);
+  }, [flushFocusedSetAndClose]);
 
   useEffect(() => {
     if (!previousWeekOpen || loadingPreviousWeek) return;
@@ -540,7 +575,7 @@ export default function AthleteExerciseFillPanel({
       <button
         type="button"
         aria-label="Sluit oefening invullen"
-        onClick={onClose}
+        onClick={() => void flushFocusedSetAndClose()}
         className="athlete-exercise-panel-backdrop cursor-default"
       />
 
@@ -611,7 +646,7 @@ export default function AthleteExerciseFillPanel({
             ) : null}
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => void flushFocusedSetAndClose()}
               className="athlete-exercise-panel-close"
               aria-label="Sluiten"
             >
@@ -939,7 +974,11 @@ export default function AthleteExerciseFillPanel({
                           )
                         }
                         onKeyDown={onSetKeyDown}
-                        placeholder={showPlaceholders ? "kg" : undefined}
+                        placeholder={
+                          showPlaceholders
+                            ? coachWeightPlaceholder || "kg"
+                            : undefined
+                        }
                         inputMode="decimal"
                         readOnly={readOnly}
                         className={withOverdueInputClass(

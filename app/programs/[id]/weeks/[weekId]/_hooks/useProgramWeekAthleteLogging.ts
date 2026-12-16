@@ -21,6 +21,8 @@ import {
   mergeAthleteSetRowsWithDefaults,
   type AthleteSetField,
 } from "@/lib/athleteSetDefaults";
+import { showAppToast } from "@/lib/appToast";
+import { isAthleteRole } from "@/lib/authRoles";
 import { estimateE1rmFromSet, formatPrescriptionIntensity, parseSetNumber } from "@/lib/exercisePrescription";
 import { normalizeExerciseName } from "@/lib/programWeek/exerciseUtils";
 import type {
@@ -947,16 +949,30 @@ export function useProgramWeekAthleteLogging({
     }));
   }
 
+  function resolveWriteAthleteId() {
+    // Athlete sessions must never write under another profile's id.
+    if (isAthleteRole(role)) return userId;
+    return getOwnerAthleteId();
+  }
+
+  async function assertPersistOk(
+    result: Awaited<ReturnType<typeof persistAthleteSetRow>>,
+  ) {
+    if (result.error && !result.queued) {
+      throw result.error;
+    }
+  }
+
   async function saveAthleteSetField(
     exercise: ProgramExercise,
     setNumber: number,
     field: AthleteSetField,
     value: string,
   ) {
-    const ownerAthleteId = getOwnerAthleteId();
+    const ownerAthleteId = resolveWriteAthleteId();
 
     if (!ownerAthleteId) {
-      alert("Geen atleet gevonden");
+      showAppToast("Geen atleet gevonden");
       return;
     }
 
@@ -1008,16 +1024,17 @@ export function useProgramWeekAthleteLogging({
 
     try {
       await runSave(async () => {
-        await persistAthleteSetRow(nextPersistedRow);
+        await assertPersistOk(await persistAthleteSetRow(nextPersistedRow));
         for (const row of cascadedRows) {
-          await persistAthleteSetRow(row);
+          await assertPersistOk(await persistAthleteSetRow(row));
         }
       });
 
       onOfflineQueueCountChange(getOfflineSetQueueCount());
-    } catch {
+    } catch (error) {
       setAthleteSetInputs(previousInputs);
       setAthleteSetTouchedKeys(previousTouched);
+      showAppToast(getUnknownErrorMessage(error, "Set opslaan mislukt"));
     }
   }
 
@@ -1025,7 +1042,7 @@ export function useProgramWeekAthleteLogging({
     exercise: ProgramExercise,
     row: AthleteExerciseSet,
   ) {
-    const ownerAthleteId = getOwnerAthleteId();
+    const ownerAthleteId = resolveWriteAthleteId();
     const nextSetNumber = row.set_number + 1;
     const rows = getSetRowsForExercise(exercise);
     const nextRowExists = rows.some(
@@ -1068,12 +1085,13 @@ export function useProgramWeekAthleteLogging({
 
     try {
       await runSave(async () => {
-        await persistAthleteSetRow(copiedRow);
+        await assertPersistOk(await persistAthleteSetRow(copiedRow));
       });
       onOfflineQueueCountChange(getOfflineSetQueueCount());
-    } catch {
+    } catch (error) {
       setAthleteSetInputs(previousInputs);
       setAthleteSetTouchedKeys(previousTouched);
+      showAppToast(getUnknownErrorMessage(error, "Set opslaan mislukt"));
     }
   }
 

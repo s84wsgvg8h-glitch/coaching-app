@@ -164,12 +164,13 @@ export function resolveEffectiveSetWeight(
 }
 
 /**
- * Card / summary level: prefer a real athlete weight average when present,
- * otherwise fall back to the coach prescribed kg.
+ * Card / summary level: prefer logged athlete weight average when present,
+ * otherwise show the coach prescribed kg so athletes can see programmed loads.
+ * Fill-panel inputs must still stay empty until the athlete logs (see merge).
  */
 export function resolveEffectiveExerciseKgDisplay(options: {
   athleteAverageKg: string | null | undefined;
-  prescribedKg: string | null | undefined;
+  prescribedKg?: string | null | undefined;
 }): string {
   const athlete = options.athleteAverageKg?.trim();
   if (athlete && athlete !== "-") return athlete;
@@ -200,13 +201,11 @@ export function applyAthleteSetDefaults<T extends SetRowLike>(
 
 /**
  * Build set rows for the athlete fill panel.
- * Seeds coach kg into slots with no saved row; keeps empty weight when a saved row exists.
+ * Never seeds coach kg into editable inputs — prescribed load belongs in placeholders only.
  */
 export function mergeAthleteSetRowsWithDefaults<
   T extends SetRowLike & { set_number: number },
 >(exercise: ExerciseLike, savedRows: T[], setCount: number): T[] {
-  const coachWeightDefault = getCoachWeightDefault(exercise);
-
   return Array.from({ length: setCount }, (_, index) => {
     const setNumber = index + 1;
     const saved = savedRows.find((row) => row.set_number === setNumber);
@@ -216,7 +215,7 @@ export function mergeAthleteSetRowsWithDefaults<
         set_number: setNumber,
         reps: "",
         rpe: "",
-        weight: coachWeightDefault,
+        weight: "",
       } as T;
     }
 

@@ -792,7 +792,7 @@ export default function ProgramWeekPageView(props: ProgramWeekPageViewProps) {
                 updateAthleteSetLocal(exercise, setNumber, field, value)
               }
               onSaveSet={(setNumber, field, value) =>
-                void saveAthleteSetField(exercise, setNumber, field, value)
+                saveAthleteSetField(exercise, setNumber, field, value)
               }
               isGhostField={(setNumber, field) =>
                 isAthleteSetFieldGhost(exercise.id, setNumber, field)

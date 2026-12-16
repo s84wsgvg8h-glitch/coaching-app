@@ -1343,7 +1343,11 @@ export default function ProgramWeekPageProvider() {
     offlineSyncSyncing: offlineSync.syncing,
     offlineSyncOnline: offlineSync.isOnline,
     onRetryOfflineSync: offlineSync.retry,
-    onDismissOfflineSync: offlineSync.dismiss,
+    onDismissOfflineSync: () => {
+      offlineSync.dismiss();
+      // Revert optimistic/offline local set UI to whatever is stored online.
+      void athleteLogging.loadVisibleAthleteSetInputs();
+    },
     templateApplyOpen,
     setTemplateApplyOpen,
     planningAthleteId,
