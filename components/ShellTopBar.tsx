@@ -15,7 +15,7 @@ import {
 } from "@/components/ui/ShellHeaderActionChip";
 import {
   dashboardFirstName,
-  getDashboardGreeting,
+  formatDashboardGreetingTitle,
 } from "@/lib/dashboardGreeting";
 import { getPageTitle } from "@/lib/navigation";
 import { useNotificationCount } from "@/hooks/useNotificationCount";
@@ -113,7 +113,7 @@ export default function ShellTopBar({
           {isCoachDashboard ? (
             <div className="shell-topbar-dashboard-greeting min-w-0 lg:hidden">
               <p className="shell-topbar-dashboard-greeting-title">
-                {getDashboardGreeting()}, {firstName} 👋
+                {formatDashboardGreetingTitle(fullName)}
               </p>
             </div>
           ) : null}

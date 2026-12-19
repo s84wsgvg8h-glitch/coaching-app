@@ -1,9 +1,8 @@
 "use client";
 
 import {
-  dashboardFirstName,
   formatDashboardDate,
-  getDashboardGreeting,
+  formatDashboardGreetingTitle,
 } from "@/lib/dashboardGreeting";
 
 type CoachCockpitHeaderProps = {
@@ -16,7 +15,7 @@ export default function CoachCockpitHeader({
   return (
     <header className="dashboard-search-greeting">
       <h1 className="dashboard-search-greeting-title">
-        {getDashboardGreeting()}, {dashboardFirstName(fullName)} 👋
+        {formatDashboardGreetingTitle(fullName)}
       </h1>
       <p className="dashboard-search-greeting-sub">{formatDashboardDate()}</p>
     </header>
