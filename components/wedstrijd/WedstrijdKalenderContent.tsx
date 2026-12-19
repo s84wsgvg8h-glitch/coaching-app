@@ -53,13 +53,6 @@ export default function WedstrijdKalenderContent({
     Array<{ athleteId: string; athleteName: string; competitionId: string }>
   >([]);
 
-  useEffect(() => {
-    if (authLoading) return;
-    void initPage();
-    // initPage closes over latest auth + embedded flags
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authLoading, authRole, authUserId, embedded]);
-
   async function initPage() {
     if (!authUserId) {
       await haalWedstrijdenOp();
@@ -73,13 +66,19 @@ export default function WedstrijdKalenderContent({
       await loadSeasonAssignments();
     }
 
-    if (!embedded && authRole === "atleet") {
+    await haalWedstrijdenOp();
+  }
+
+  useEffect(() => {
+    if (authLoading) return;
+    if (!embedded && authUserId && authRole === "atleet") {
       window.location.href = "/meet-week";
       return;
     }
-
-    await haalWedstrijdenOp();
-  }
+    void initPage();
+    // initPage closes over latest auth + embedded flags
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authLoading, authRole, authUserId, embedded]);
 
   async function loadSeasonAssignments() {
     const { data: rows } = await supabase
