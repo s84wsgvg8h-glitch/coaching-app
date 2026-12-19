@@ -11,6 +11,7 @@ import AthleteDashboard from "@/components/dashboard/AthleteDashboard";
 import CoachMobileDashboardSearch from "@/components/dashboard/CoachMobileDashboardSearch";
 import CoachNextWeekProgramsWidget from "@/components/dashboard/CoachNextWeekProgramsWidget";
 import CoachVerenigingTodosWidget from "@/components/dashboard/CoachVerenigingTodosWidget";
+import HenkAccountSwitch from "@/components/dashboard/HenkAccountSwitch";
 import { isCoachLikeRole } from "@/lib/authRoles";
 import type { CoachDashboardMetrics } from "@/lib/coachDashboardFeed";
 
@@ -190,6 +191,7 @@ export default function DashboardPage() {
       {isCoach ? (
         <>
           <div className="mb-3 space-y-3 lg:hidden">
+            <HenkAccountSwitch />
             <CoachVerenigingTodosWidget coachId={userId} />
           </div>
           <CoachMobileDashboardSearch />
