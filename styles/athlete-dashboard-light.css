@@ -44,6 +44,10 @@
     color: var(--athlete-dash-muted);
   }
 
+  html:not(.dark) .app-shell--athlete-dashboard-mobile .athlete-dashboard-mobile-greeting {
+    color: var(--athlete-dash-title);
+  }
+
   html:not(.dark) .app-shell--athlete-dashboard-mobile .shell-topbar-action-chip {
     border: 1px solid var(--athlete-dash-border-soft);
     background: var(--athlete-dash-card);
@@ -260,6 +264,13 @@
     border-color: var(--athlete-dash-border);
     background: var(--athlete-dash-card);
     color: var(--athlete-dash-body);
+  }
+
+  html:not(.dark) .app-shell--athlete-dashboard-mobile .athlete-dashboard-stats-btn {
+    border-color: var(--athlete-dash-border);
+    background: var(--athlete-dash-card);
+    color: var(--athlete-dash-title);
+    box-shadow: var(--athlete-dash-shadow-sm);
   }
 
   html:not(.dark) .app-shell--athlete-dashboard-mobile .athlete-dashboard-quicknav-card {

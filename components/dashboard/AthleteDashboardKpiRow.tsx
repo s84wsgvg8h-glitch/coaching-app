@@ -6,7 +6,6 @@ import {
   MessageCircle,
 } from "lucide-react";
 import DashboardKpiCard from "@/components/dashboard/DashboardKpiCard";
-import QuickBodyweightLog from "@/components/dashboard/QuickBodyweightLog";
 import AthleteWeeklyFillScoreCard from "@/components/dashboard/AthleteWeeklyFillScoreCard";
 import { useAthleteCoachChatPreview } from "@/hooks/useAthleteCoachChatPreview";
 import { useAthleteDashboardItems } from "@/hooks/useAthleteDashboardItems";
@@ -44,9 +43,6 @@ export default function AthleteDashboardKpiRow({
           percentage={weeklyFillScore}
           loading={fillScoreLoading}
         />
-      </div>
-      <div className="athlete-dashboard-kpi-slot">
-        <QuickBodyweightLog athleteId={athleteId} variant="athlete" />
       </div>
       <DashboardKpiCard
         label="Berichten"

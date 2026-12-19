@@ -206,6 +206,11 @@ export type ProgramWeekPageViewProps = {
   openVideoRecorder: ViewHandler;
   updateAthleteSetLocal: ViewHandler;
   saveAthleteSetField: ViewHandler;
+  isAthleteSetFieldGhost: (
+    exerciseId: string,
+    setNumber: number,
+    field: "reps" | "weight" | "rpe",
+  ) => boolean;
   handleAthleteSetArrowNavigation: ViewHandler;
   copyAthleteSetToNextRow: ViewHandler;
   deleteAthleteSetVideo: ViewHandler;
@@ -252,6 +257,12 @@ export type ProgramWeekPageViewProps = {
   onProgressionSaveCell: (
     exerciseId: string,
     updates: { load: string; reps: string; rpe: string },
+  ) => void | Promise<void>;
+  onProgressionSaveCells: (
+    changes: Array<{
+      exerciseId: string;
+      updates: { load: string; reps: string; rpe: string };
+    }>,
   ) => void | Promise<void>;
   onPullToRefresh?: () => Promise<void> | void;
 };

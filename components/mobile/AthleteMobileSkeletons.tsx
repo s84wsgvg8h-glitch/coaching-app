@@ -5,38 +5,21 @@ export function AthleteDashboardSkeleton() {
     <div className="athlete-dashboard athlete-dashboard--mobile-fit w-full">
       <div className="athlete-dashboard-mobile-column lg:hidden">
         <div className="athlete-dashboard-mobile-primary">
-          <div className="athlete-dashboard-bento">
-            <div className="athlete-dashboard-bento-metrics grid grid-cols-2 gap-1.5">
-              <div className="athlete-dashboard-card space-y-2">
-                <Skeleton className="h-3 w-20" />
-                <Skeleton className="h-10 w-16" />
+          <div className="athlete-dashboard-mobile-stage">
+            <div className="athlete-dashboard-mobile-hero">
+              <Skeleton className="athlete-dashboard-mobile-greeting h-7 w-36" />
+              <div className="athlete-dashboard-mobile-hero-actions">
+                <div className="athlete-dashboard-bento-cta">
+                  <div className="athlete-dashboard-hero-action athlete-dashboard-hero-action--standalone">
+                    <span>Training van vandaag invullen</span>
+                    <span aria-hidden="true">›</span>
+                  </div>
+                </div>
               </div>
-              <div className="athlete-dashboard-card space-y-2">
-                <Skeleton className="h-3 w-24" />
-                <Skeleton className="h-10 w-full" />
-              </div>
             </div>
-            <div className="athlete-dashboard-bento-cta">
-              <Skeleton className="h-11 w-full rounded-xl" />
-            </div>
-          </div>
 
-          <div className="athlete-dashboard-quicklinks athlete-dashboard-quicklinks--mobile">
-            <div className="athlete-dashboard-quicklinks-scroll">
-              {Array.from({ length: 4 }).map((_, index) => (
-                <Skeleton
-                  key={index}
-                  className="athlete-dashboard-quicknav-skeleton h-9 w-full shrink-0 rounded-xl"
-                />
-              ))}
-            </div>
-          </div>
-
-          <div className="athlete-dashboard-bento-todos">
-            <div className="athlete-dashboard-card athlete-dashboard-todos-widget space-y-2">
-              <Skeleton className="h-3 w-20" />
-              <Skeleton className="h-10 w-full rounded-lg" />
-              <Skeleton className="h-10 w-full rounded-lg" />
+            <div className="athlete-dashboard-stats-dock">
+              <Skeleton className="h-11 w-16 rounded-full" />
             </div>
           </div>
         </div>

@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Plus } from "lucide-react";
 import ProgramDayCoachNoteField from "@/components/programs/ProgramDayCoachNoteField";
 import { AthleteProgramDayHeader } from "@/components/programs/athlete/AthleteProgramSidebar";
 import AthleteAddExtraExerciseModal from "@/components/programs/athlete/AthleteAddExtraExerciseModal";
@@ -13,7 +14,9 @@ import {
   type AthleteExtraExerciseInput,
 } from "@/lib/athleteExtraExercise";
 import { isAthleteChoiceExercise } from "@/lib/athleteExerciseVariation";
+import { resolveEffectiveExerciseKgDisplay } from "@/lib/athleteSetDefaults";
 import { getPrescribedKgFromExercise } from "@/lib/exercisePrescription";
+import { resolveExerciseLibraryVideoUrl } from "@/lib/exerciseLibraryVideos";
 import type { ExerciseLibraryItem } from "@/lib/exerciseLibrary";
 import { sortExercisesForDay } from "@/lib/programWeek/sortExercises";
 import type {
@@ -22,7 +25,37 @@ import type {
   ProgramDay,
   ProgramExercise,
 } from "@/lib/programWeek/types";
+import { scrollAthleteDayIntoCenter } from "@/lib/programWeek/scrollDayIntoCenter";
 import { formatProgramDayTitle } from "@/lib/programWeek/weekdayFromTitle";
+
+function closestAthleteDayId(grid: HTMLElement): string | null {
+  const gridRect = grid.getBoundingClientRect();
+  if (gridRect.width < 1) return null;
+
+  const gridCenter = gridRect.left + gridRect.width / 2;
+  const slides = grid.querySelectorAll<HTMLElement>(
+    ":scope > .athlete-program-day-slide",
+  );
+
+  let closestId: string | null = null;
+  let closestDistance = Number.POSITIVE_INFINITY;
+
+  slides.forEach((slide) => {
+    const rect = slide.getBoundingClientRect();
+    if (rect.width < 1) return;
+    const id = slide.id.startsWith("program-day-")
+      ? slide.id.slice("program-day-".length)
+      : "";
+    if (!id) return;
+    const distance = Math.abs(rect.left + rect.width / 2 - gridCenter);
+    if (distance < closestDistance) {
+      closestDistance = distance;
+      closestId = id;
+    }
+  });
+
+  return closestId;
+}
 
 type AthleteProgramWeekContentProps = {
   mobileWeekNav: ReactNode;
@@ -122,6 +155,66 @@ export default function AthleteProgramWeekContent({
   const canAddExtraExercise =
     !readOnly && Boolean(userId) && Boolean(onAddExtraExercise);
 
+  const daysGridRef = useRef<HTMLDivElement>(null);
+  const [activeDayId, setActiveDayId] = useState("");
+
+  useLayoutEffect(() => {
+    const grid = daysGridRef.current;
+    if (!grid) return;
+
+    const syncActiveDay = () => {
+      const nextId = closestAthleteDayId(grid);
+      if (!nextId) return;
+      setActiveDayId((current) => (current === nextId ? current : nextId));
+    };
+
+    syncActiveDay();
+
+    let frame = 0;
+    const onScroll = () => {
+      syncActiveDay();
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(syncActiveDay);
+    };
+
+    grid.addEventListener("scroll", onScroll, { passive: true });
+
+    const slides = grid.querySelectorAll<HTMLElement>(
+      ":scope > .athlete-program-day-slide",
+    );
+    const intersectionObserver = new IntersectionObserver(() => onScroll(), {
+      root: grid,
+      threshold: [0.55, 0.8],
+    });
+    slides.forEach((slide) => intersectionObserver.observe(slide));
+
+    const resizeObserver = new ResizeObserver(() => onScroll());
+    resizeObserver.observe(grid);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      grid.removeEventListener("scroll", onScroll);
+      intersectionObserver.disconnect();
+      resizeObserver.disconnect();
+    };
+  }, [days]);
+
+  const scrollToDay = (dayId: string) => {
+    const grid = daysGridRef.current;
+    const dayElement = document.getElementById(`program-day-${dayId}`);
+    if (!grid || !(dayElement instanceof HTMLElement)) return;
+
+    const reduceMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    setActiveDayId(dayId);
+    scrollAthleteDayIntoCenter(
+      dayElement,
+      grid,
+      reduceMotion ? "auto" : "smooth",
+    );
+  };
+
   return (
     <div className="athlete-program-main min-w-0 max-w-full overflow-x-hidden">
       {mobileWeekNav}
@@ -138,7 +231,35 @@ export default function AthleteProgramWeekContent({
         }}
       />
 
-      <div className="athlete-program-days-grid">
+      {days.length > 0 ? (
+        <div
+          className="athlete-program-day-dots"
+          role="group"
+          aria-label="Dagen"
+        >
+          {days.map((day) => {
+            const dayLabel = [formatProgramDayTitle(day.title), getDayDate(day)]
+              .filter(Boolean)
+              .join(", ");
+            const isActive = day.id === activeDayId;
+
+            return (
+              <button
+                key={day.id}
+                type="button"
+                className={`athlete-program-day-dot-btn${isActive ? " is-active" : ""}`}
+                aria-label={dayLabel ? `Ga naar ${dayLabel}` : "Ga naar dag"}
+                aria-current={isActive ? "true" : undefined}
+                onClick={() => scrollToDay(day.id)}
+              >
+                <span className="athlete-program-day-dot" aria-hidden="true" />
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+
+      <div className="athlete-program-days-grid" ref={daysGridRef}>
         {days.map((day) => {
           const exercises = sortExercisesForDay(exercisesByDay[day.id] || []);
           const checkin = getAthleteDayCheckin(day.id);
@@ -148,15 +269,14 @@ export default function AthleteProgramWeekContent({
             <div
               key={day.id}
               id={`program-day-${day.id}`}
-              className="athlete-program-day-column"
+              className="athlete-program-day-slide"
             >
+              <div className="athlete-program-day-column">
               <AthleteProgramDayHeader
                 title={day.title}
                 dateLabel={getDayDate(day)}
                 hasNote={Boolean(checkin.notes?.trim())}
                 notesOpen={openAthleteDayNotesId === day.id}
-                showAddExercise={canAddExtraExercise}
-                onAddExercise={() => setExtraExerciseDayId(day.id)}
                 onToggleNotes={() =>
                   setOpenAthleteDayNotesId((current) =>
                     current === day.id ? "" : day.id,
@@ -233,9 +353,15 @@ export default function AthleteProgramWeekContent({
                     const weightOverdue =
                       dayIsPast && hasIncompleteSetField(setRows, "weight");
                     const linkedLibraryItem = getExerciseLibraryItem(exercise);
+                    const hasLibraryVideo = Boolean(
+                      resolveExerciseLibraryVideoUrl(linkedLibraryItem),
+                    );
                     const prescribedKg = getPrescribedKgFromExercise(exercise);
                     const loggedKg = getAthleteSetAverage(exercise, "weight");
-                    const kgValue = prescribedKg || loggedKg;
+                    const kgValue = resolveEffectiveExerciseKgDisplay({
+                      athleteAverageKg: loggedKg,
+                      prescribedKg,
+                    });
                     const parsedKg = Number.parseFloat(
                       kgValue.replace(",", "."),
                     );
@@ -253,7 +379,7 @@ export default function AthleteProgramWeekContent({
                             isExtra ? "" : getExercisePriorityLabel(exercise)
                           }
                           priorityClass={getAthletePriorityBadgeClass(priority)}
-                          hasLibraryVideo={Boolean(linkedLibraryItem)}
+                          hasLibraryVideo={hasLibraryVideo}
                           isExtra={isExtra}
                           isAthleteChoice={isAthleteChoice}
                           athleteChoiceExercise={exercise}
@@ -273,7 +399,7 @@ export default function AthleteProgramWeekContent({
                           }
                           onOpen={() => openAthleteExercisePanel(exercise.id)}
                           onPreviewVideo={
-                            linkedLibraryItem
+                            hasLibraryVideo && linkedLibraryItem
                               ? () => setPreviewLibraryItem(linkedLibraryItem)
                               : undefined
                           }
@@ -288,6 +414,18 @@ export default function AthleteProgramWeekContent({
                     );
                   })
                 )}
+              </div>
+
+              {canAddExtraExercise ? (
+                <button
+                  type="button"
+                  onClick={() => setExtraExerciseDayId(day.id)}
+                  className="athlete-program-add-exercise"
+                  aria-label="Oefening toevoegen"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                </button>
+              ) : null}
               </div>
             </div>
           );

@@ -17,7 +17,7 @@ import {
   type KnowledgeBrowseStats,
 } from "@/lib/knowledgeBrowse";
 import { loadActiveAdminKnowledgeChunks } from "@/lib/adminKnowledge";
-import { supabase } from "@/lib/supabaseClient";
+import { useAuth } from "@/components/AuthProvider";
 import { isAthleteRole, isCoachLikeRole } from "@/lib/authRoles";
 
 type KennisbankTab = "chunks" | "vragen";
@@ -29,6 +29,7 @@ function KennisbankPageInner() {
   const activeTab: KennisbankTab =
     tabParam === "vragen" ? "vragen" : "chunks";
 
+  const { userId: authUserId, role: authRole, loading: authLoading } = useAuth();
   const [loading, setLoading] = useState(true);
   const [role, setRole] = useState("");
   const [query, setQuery] = useState("");
@@ -40,30 +41,26 @@ function KennisbankPageInner() {
 
   useEffect(() => {
     document.title = "Kennisbank";
+  }, []);
 
-    async function load() {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+  useEffect(() => {
+    if (authLoading) return;
 
-      if (!user) {
-        window.location.href = "/login";
-        return;
-      }
+    if (!authUserId) {
+      window.location.href = "/login";
+      return;
+    }
 
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", user.id)
-        .maybeSingle();
+    let cancelled = false;
 
-      if (isAthleteRole(profile?.role)) {
+    async function load(userRole: string) {
+      if (isAthleteRole(userRole)) {
         window.location.href = "/dashboard";
         return;
       }
 
-      setRole(profile?.role || "");
-      const knowledgeScope = profile?.role === "atleet" ? "athlete" : "coach";
+      setRole(userRole || "");
+      const knowledgeScope = userRole === "atleet" ? "athlete" : "coach";
       setScope(knowledgeScope);
 
       const baseChunks = getCuratedKnowledge(knowledgeScope);
@@ -78,6 +75,7 @@ function KennisbankPageInner() {
       setLoading(false);
 
       void loadActiveAdminKnowledgeChunks(knowledgeScope).then((adminChunks) => {
+        if (cancelled) return;
         if (adminChunks.length === 0) return;
         const merged = [...baseChunks];
         const byId = new Map(merged.map((chunk) => [chunk.id, chunk]));
@@ -99,8 +97,11 @@ function KennisbankPageInner() {
       });
     }
 
-    void load();
-  }, []);
+    void load(authRole);
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, authRole, authUserId]);
 
   function switchTab(tab: KennisbankTab) {
     router.replace(tab === "chunks" ? "/kennisbank" : "/kennisbank?tab=vragen", {

@@ -1,19 +1,185 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import AppSidebar from "@/components/AppSidebar";
+import { useAuth } from "@/components/AuthProvider";
+import StatsFilterBar from "@/components/statistics/dashboard/StatsFilterBar";
 import { supabase } from "@/lib/supabaseClient";
 import {
-  loadProgramHierarchy,
+  loadProgramWeekDetail,
   type AthleteDayCheckin,
   type AthleteExerciseSet,
   type ProgramBlock,
   type ProgramDay,
   type ProgramExercise,
+  type ProgramHierarchy,
   type ProgramWeek,
+  type ProgramWeekDetail,
 } from "@/lib/programData";
 import { deferEffectUpdate } from "@/lib/deferEffectUpdate";
+import {
+  useProgramAthleteDirectory,
+  useProgramHierarchyForAthlete,
+  useProgramOutlineForAthlete,
+} from "@/hooks/useProgramHierarchy";
+import { queryKeys } from "@/lib/queryKeys";
+import { resolveEffectiveSetWeight } from "@/lib/athleteSetDefaults";
+import {
+  formatCanonicalSetMetrics,
+  intensityPctFromCanonical,
+} from "@/lib/canonicalSetRow";
+import { persistAthleteSetRow } from "@/lib/offlineLogQueue";
+import { isCoachLikeRole } from "@/lib/authRoles";
+import {
+  formatDateRangeLabel,
+  getDayDateLabelForProgramDay,
+  getWeekEndDateObject,
+  getWeekStartDateObject,
+} from "@/lib/programWeek/dateFormatting";
+import { daySlotKey } from "@/lib/programWeek/applyExerciseAcrossBlock";
+import type {
+  ProgramBlock as WeekProgramBlock,
+  ProgramDay as WeekProgramDay,
+  ProgramWeek as WeekProgramWeek,
+} from "@/lib/programWeek/types";
+
+type EditableSetField = "reps" | "weight" | "rpe";
+
+type EditableRawSetCellProps = {
+  label: string;
+  displayValue: string;
+  initialEditValue: string;
+  canEdit: boolean;
+  busy: boolean;
+  onCommit: (value: string) => Promise<boolean>;
+};
+
+function normalizeEditableSetValue(value: string) {
+  return value.replace(/kg/gi, "").trim();
+}
+
+function EditableRawSetCell({
+  label,
+  displayValue,
+  initialEditValue,
+  canEdit,
+  busy,
+  onCommit,
+}: EditableRawSetCellProps) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [localError, setLocalError] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+  const cancelBlurRef = useRef(false);
+
+  useEffect(() => {
+    if (!editing) return;
+    const input = inputRef.current;
+    if (!input) return;
+    input.focus();
+    input.select();
+  }, [editing]);
+
+  function startEditing() {
+    if (!canEdit || busy || saving) return;
+    setLocalError("");
+    setDraft(initialEditValue);
+    setEditing(true);
+  }
+
+  function cancelEditing() {
+    cancelBlurRef.current = true;
+    setEditing(false);
+    setDraft("");
+    setLocalError("");
+  }
+
+  async function commitEditing() {
+    if (cancelBlurRef.current) {
+      cancelBlurRef.current = false;
+      return;
+    }
+
+    const nextValue = normalizeEditableSetValue(draft);
+    const previousValue = normalizeEditableSetValue(initialEditValue);
+
+    if (nextValue === previousValue) {
+      setEditing(false);
+      setLocalError("");
+      return;
+    }
+
+    setSaving(true);
+    setLocalError("");
+    const ok = await onCommit(nextValue);
+    setSaving(false);
+
+    if (ok) {
+      setEditing(false);
+      return;
+    }
+
+    setLocalError("Opslaan mislukt");
+  }
+
+  if (!canEdit) {
+    return <div>{displayValue}</div>;
+  }
+
+  if (editing) {
+    return (
+      <div className="min-w-0">
+        <input
+          ref={inputRef}
+          type="text"
+          inputMode="decimal"
+          aria-label={`${label} bewerken`}
+          value={draft}
+          disabled={saving || busy}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={() => {
+            void commitEditing();
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              event.currentTarget.blur();
+              return;
+            }
+            if (event.key === "Escape") {
+              event.preventDefault();
+              cancelEditing();
+            }
+          }}
+          className="app-focus-ring w-full min-h-[44px] rounded-lg border border-app-accent/50 bg-app-surface px-2 py-1 text-[16px] leading-tight text-app-text disabled:opacity-60 md:min-h-[36px] md:text-[12px]"
+        />
+        {localError ? (
+          <p className="mt-1 text-[10px] font-medium text-red-400">{localError}</p>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={startEditing}
+      disabled={busy || saving}
+      aria-label={`${label} bewerken`}
+      title={`${label} bewerken`}
+      className="app-focus-ring -mx-1 flex min-h-[44px] w-full min-w-0 items-center px-1 text-left transition hover:bg-app-surface-hover disabled:opacity-60 md:min-h-0 md:py-0.5"
+    >
+      <span className="min-w-0 flex-1 break-words">{displayValue}</span>
+      {saving || busy ? (
+        <span className="sr-only">Opslaan…</span>
+      ) : null}
+    </button>
+  );
+}
 
 type AthleteExerciseNote = {
   id?: string;
@@ -49,11 +215,215 @@ type RawBlock = {
 
 type ViewMode = "all" | "week" | "progression";
 
+async function buildRawBlocksFromHierarchy(
+  hierarchy: ProgramHierarchy,
+  athleteId: string,
+): Promise<{ blocks: RawBlock[]; error: string }> {
+  const {
+    blocks,
+    weeks,
+    days,
+    exercises,
+    sets: setRowsData,
+    checkins: dayCheckinsData,
+    athleteNames: athleteNameById,
+  } = hierarchy;
+
+  if (blocks.length === 0) {
+    return { blocks: [], error: "" };
+  }
+
+  const exerciseIds = exercises.map((exercise) => exercise.id);
+
+  const { data: athleteNotesData, error: athleteNotesError } =
+    exerciseIds.length > 0
+      ? await supabase
+          .from("athlete_exercise_notes")
+          .select("*")
+          .eq("athlete_id", athleteId)
+          .in("program_exercise_id", exerciseIds)
+      : { data: [], error: null };
+
+  if (athleteNotesError) {
+    return { blocks: [], error: athleteNotesError.message };
+  }
+
+  const weeksByBlock: Record<string, ProgramWeek[]> = {};
+  const daysByWeek: Record<string, ProgramDay[]> = {};
+  const exercisesByDay: Record<string, ProgramExercise[]> = {};
+  const setsByExercise: Record<string, AthleteExerciseSet[]> = {};
+  const athleteNotesByExercise: Record<string, AthleteExerciseNote[]> = {};
+  const dayCheckinsByDay: Record<string, AthleteDayCheckin[]> = {};
+
+  blocks.forEach((block) => {
+    weeksByBlock[block.id] = [];
+  });
+
+  weeks.forEach((week) => {
+    if (!weeksByBlock[week.program_block_id]) weeksByBlock[week.program_block_id] = [];
+    weeksByBlock[week.program_block_id].push(week);
+    daysByWeek[week.id] = [];
+  });
+
+  days.forEach((day) => {
+    if (!daysByWeek[day.program_week_id]) daysByWeek[day.program_week_id] = [];
+    daysByWeek[day.program_week_id].push(day);
+    exercisesByDay[day.id] = [];
+    dayCheckinsByDay[day.id] = [];
+  });
+
+  exercises.forEach((exercise) => {
+    if (!exercisesByDay[exercise.program_day_id]) exercisesByDay[exercise.program_day_id] = [];
+    exercisesByDay[exercise.program_day_id].push(exercise);
+    setsByExercise[exercise.id] = [];
+    athleteNotesByExercise[exercise.id] = [];
+  });
+
+  (setRowsData || []).forEach((row: AthleteExerciseSet) => {
+    if (!setsByExercise[row.program_exercise_id]) setsByExercise[row.program_exercise_id] = [];
+    setsByExercise[row.program_exercise_id].push(row);
+  });
+
+  (athleteNotesData || []).forEach((note: AthleteExerciseNote) => {
+    if (!athleteNotesByExercise[note.program_exercise_id]) {
+      athleteNotesByExercise[note.program_exercise_id] = [];
+    }
+
+    athleteNotesByExercise[note.program_exercise_id].push(note);
+  });
+
+  (dayCheckinsData || []).forEach((checkin: AthleteDayCheckin) => {
+    if (!dayCheckinsByDay[checkin.program_day_id]) {
+      dayCheckinsByDay[checkin.program_day_id] = [];
+    }
+
+    dayCheckinsByDay[checkin.program_day_id].push(checkin);
+  });
+
+  const builtBlocks: RawBlock[] = blocks.map((block) => {
+    const athleteName =
+      block.athlete_id && athleteNameById[block.athlete_id]
+        ? athleteNameById[block.athlete_id]
+        : "Geen atleet";
+
+    return {
+      block,
+      athleteName,
+      weeks: (weeksByBlock[block.id] || []).map((week) => ({
+        week,
+        block,
+        athleteName,
+        days: (daysByWeek[week.id] || []).map((day) => {
+          const dayCheckin =
+            (dayCheckinsByDay[day.id] || []).find(
+              (checkin) =>
+                !block.athlete_id || checkin.athlete_id === block.athlete_id,
+            ) || null;
+
+          return {
+            day,
+            checkin: dayCheckin,
+            exercises: (exercisesByDay[day.id] || []).map((exercise) => {
+              const notes = athleteNotesByExercise[exercise.id] || [];
+              const athleteNoteText = notes
+                .filter(
+                  (note) =>
+                    !block.athlete_id || note.athlete_id === block.athlete_id,
+                )
+                .map((note) => note.notes || "")
+                .filter((note) => note.trim())
+                .join(" | ");
+
+              return {
+                exercise,
+                setRows: (setsByExercise[exercise.id] || []).filter(
+                  (setRow) =>
+                    !block.athlete_id || setRow.athlete_id === block.athlete_id,
+                ),
+                athleteNote: athleteNoteText,
+              };
+            }),
+          };
+        }),
+      })),
+    };
+  });
+
+  return { blocks: builtBlocks, error: "" };
+}
+
+function buildRawWeekFromDetail(detail: ProgramWeekDetail): RawWeek {
+  const exercisesByDay: Record<string, ProgramExercise[]> = {};
+  const setsByExercise: Record<string, AthleteExerciseSet[]> = {};
+  const notesByExercise: Record<string, string[]> = {};
+
+  detail.days.forEach((day) => {
+    exercisesByDay[day.id] = [];
+  });
+
+  detail.exercises.forEach((exercise) => {
+    if (!exercisesByDay[exercise.program_day_id]) {
+      exercisesByDay[exercise.program_day_id] = [];
+    }
+    exercisesByDay[exercise.program_day_id].push(exercise);
+    setsByExercise[exercise.id] = [];
+    notesByExercise[exercise.id] = [];
+  });
+
+  detail.sets.forEach((setRow) => {
+    if (!setsByExercise[setRow.program_exercise_id]) {
+      setsByExercise[setRow.program_exercise_id] = [];
+    }
+    setsByExercise[setRow.program_exercise_id].push(setRow);
+  });
+
+  detail.athleteNotes.forEach((note) => {
+    if (!notesByExercise[note.program_exercise_id]) {
+      notesByExercise[note.program_exercise_id] = [];
+    }
+    if (note.notes?.trim()) {
+      notesByExercise[note.program_exercise_id].push(note.notes.trim());
+    }
+  });
+
+  return {
+    week: detail.week,
+    block: detail.block,
+    athleteName: detail.athleteName,
+    days: detail.days.map((day) => {
+      const checkin =
+        detail.checkins.find(
+          (item) =>
+            item.program_day_id === day.id &&
+            item.athlete_id ===
+              (detail.block.athlete_id || item.athlete_id),
+        ) || null;
+
+      return {
+        day,
+        checkin,
+        exercises: (exercisesByDay[day.id] || []).map((exercise) => ({
+          exercise,
+          setRows: setsByExercise[exercise.id] || [],
+          athleteNote: (notesByExercise[exercise.id] || []).join(" | "),
+        })),
+      };
+    }),
+  };
+}
+
+type RawDataViewProps = {
+  embeddedInUnifiedPage?: boolean;
+  /** Shared selection from /data (`?athlete=`). */
+  athleteId?: string;
+  onAthleteChange?: (athleteId: string) => void;
+};
+
 export default function RawDataView({
   embeddedInUnifiedPage = false,
-}: {
-  embeddedInUnifiedPage?: boolean;
-}) {
+  athleteId,
+  onAthleteChange,
+}: RawDataViewProps) {
   return (
     <Suspense
       fallback={
@@ -62,26 +432,51 @@ export default function RawDataView({
         </div>
       }
     >
-      <RawDataPageContent embeddedInUnifiedPage={embeddedInUnifiedPage} />
+      <RawDataPageContent
+        embeddedInUnifiedPage={embeddedInUnifiedPage}
+        athleteId={athleteId}
+        onAthleteChange={onAthleteChange}
+      />
     </Suspense>
   );
 }
 
 function RawDataPageContent({
   embeddedInUnifiedPage = false,
-}: {
-  embeddedInUnifiedPage?: boolean;
-}) {
+  athleteId: controlledAthleteId,
+  onAthleteChange,
+}: RawDataViewProps) {
   const searchParams = useSearchParams();
-  const embeddedAthleteId = searchParams.get("athlete") || "";
+  const queryClient = useQueryClient();
+  const { userId: authUserId, role: authRole, loading: authLoading } = useAuth();
+  const canEditLoggedSets = isCoachLikeRole(authRole);
+  const isAthleteControlled = typeof onAthleteChange === "function";
+  const urlAthleteId = searchParams.get("athlete") || "";
+  const embeddedAthleteId = isAthleteControlled
+    ? controlledAthleteId || ""
+    : urlAthleteId;
   const embeddedInChat = searchParams.get("embedded") === "chat";
   const compactShell = embeddedInChat || embeddedInUnifiedPage;
 
-  const [loading, setLoading] = useState(true);
   const [rawBlocks, setRawBlocks] = useState<RawBlock[]>([]);
+  const [notesLoading, setNotesLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const [setEditError, setSetEditError] = useState("");
+  const [savingSetKey, setSavingSetKey] = useState("");
 
-  const [selectedAthleteId, setSelectedAthleteId] = useState("");
+  const [internalAthleteId, setInternalAthleteId] = useState("");
+  const selectedAthleteId = isAthleteControlled
+    ? embeddedAthleteId
+    : internalAthleteId;
+
+  function setSelectedAthleteId(nextId: string) {
+    if (isAthleteControlled) {
+      onAthleteChange(nextId);
+      return;
+    }
+    setInternalAthleteId(nextId);
+  }
+
   const [disabledExerciseNames, setDisabledExerciseNames] = useState<string[]>([]);
   const [disabledDayKeys, setDisabledDayKeys] = useState<string[]>([]);
   const [showNotes, setShowNotes] = useState(true);
@@ -91,37 +486,88 @@ function RawDataPageContent({
   const [rightSelection, setRightSelection] = useState("");
   const [selectedProgressionBlockId, setSelectedProgressionBlockId] = useState("");
 
+  const [expandedBlockIds, setExpandedBlockIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [expandedWeekIds, setExpandedWeekIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [weekDetailById, setWeekDetailById] = useState<Record<string, RawWeek>>(
+    {},
+  );
+  const [weekLoadingIds, setWeekLoadingIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [weekErrorById, setWeekErrorById] = useState<Record<string, string>>(
+    {},
+  );
+
+  const directoryQuery = useProgramAthleteDirectory(
+    authUserId,
+    authRole,
+    !authLoading && Boolean(authUserId && authRole),
+  );
+
+  const outlineQuery = useProgramOutlineForAthlete(
+    authUserId,
+    authRole,
+    selectedAthleteId,
+    !authLoading && Boolean(authUserId && authRole && selectedAthleteId),
+  );
+
+  const needsFullHierarchy = viewMode === "week" || viewMode === "progression";
+
+  const hierarchyQuery = useProgramHierarchyForAthlete(
+    authUserId,
+    authRole,
+    selectedAthleteId,
+    !authLoading &&
+      Boolean(authUserId && authRole && selectedAthleteId) &&
+      needsFullHierarchy,
+  );
+
   useEffect(() => {
-    deferEffectUpdate(() => {
-      void loadRawData();
-    });
-  }, []);
+    if (authLoading) return;
+    if (!authUserId) {
+      window.location.href = "/login";
+    }
+  }, [authLoading, authUserId]);
 
-  const athleteOptions = useMemo(() => {
-    const uniqueAthletes: Record<string, string> = {};
-
-    rawBlocks.forEach((rawBlock) => {
-      if (rawBlock.block.athlete_id) {
-        uniqueAthletes[rawBlock.block.athlete_id] = rawBlock.athleteName;
-      }
-    });
-
-    return Object.entries(uniqueAthletes)
-      .map(([id, name]) => ({ id, name }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [rawBlocks]);
+  const athleteOptions = useMemo(
+    () =>
+      (directoryQuery.data || []).map((athlete) => ({
+        id: athlete.id,
+        name: athlete.name,
+      })),
+    [directoryQuery.data],
+  );
 
   useEffect(() => {
+    if (isAthleteControlled) return;
     if (!embeddedAthleteId) return;
 
     deferEffectUpdate(() => {
-      setSelectedAthleteId(embeddedAthleteId);
+      setInternalAthleteId(embeddedAthleteId);
     });
-  }, [embeddedAthleteId]);
+  }, [embeddedAthleteId, isAthleteControlled]);
 
   useEffect(() => {
     if (athleteOptions.length === 0) return;
-    if (embeddedAthleteId) return;
+
+    // Controlled / URL athlete wins when present and still valid.
+    if (embeddedAthleteId) {
+      const embeddedStillExists = athleteOptions.some(
+        (athlete) => athlete.id === embeddedAthleteId,
+      );
+      if (embeddedStillExists) {
+        if (!isAthleteControlled && selectedAthleteId !== embeddedAthleteId) {
+          deferEffectUpdate(() => {
+            setInternalAthleteId(embeddedAthleteId);
+          });
+        }
+        return;
+      }
+    }
 
     const savedAthleteId =
       typeof window !== "undefined"
@@ -150,7 +596,13 @@ function RawDataPageContent({
         setSelectedAthleteId(athleteOptions[0].id);
       });
     }
-  }, [athleteOptions, selectedAthleteId]);
+  }, [
+    athleteOptions,
+    embeddedAthleteId,
+    selectedAthleteId,
+    isAthleteControlled,
+    onAthleteChange,
+  ]);
 
   useEffect(() => {
     if (!selectedAthleteId || typeof window === "undefined") return;
@@ -158,6 +610,101 @@ function RawDataPageContent({
 
     window.localStorage.setItem("rawDataSelectedAthleteId", selectedAthleteId);
   }, [selectedAthleteId, embeddedInChat]);
+
+  useEffect(() => {
+    deferEffectUpdate(() => {
+      setExpandedBlockIds(new Set());
+      setExpandedWeekIds(new Set());
+      setWeekDetailById({});
+      setWeekLoadingIds(new Set());
+      setWeekErrorById({});
+      setRawBlocks([]);
+      setSetEditError("");
+      setSavingSetKey("");
+    });
+  }, [selectedAthleteId]);
+
+  useEffect(() => {
+    if (!needsFullHierarchy) return;
+    if (!hierarchyQuery.data || !selectedAthleteId) return;
+    let cancelled = false;
+    setNotesLoading(true);
+    void buildRawBlocksFromHierarchy(hierarchyQuery.data, selectedAthleteId).then(
+      (built) => {
+        if (cancelled) return;
+        setRawBlocks(built.blocks);
+        setErrorMessage(built.error);
+        setNotesLoading(false);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [hierarchyQuery.data, selectedAthleteId, needsFullHierarchy]);
+
+  useEffect(() => {
+    if (outlineQuery.error) {
+      const raw =
+        outlineQuery.error instanceof Error
+          ? outlineQuery.error.message
+          : "Kon programmagegevens niet laden";
+      setErrorMessage(
+        /bad request/i.test(raw)
+          ? "Programmagegevens konden niet worden geladen. Probeer opnieuw."
+          : raw,
+      );
+      return;
+    }
+
+    if (hierarchyQuery.error && needsFullHierarchy) {
+      const raw =
+        hierarchyQuery.error instanceof Error
+          ? hierarchyQuery.error.message
+          : "Kon programmagegevens niet laden";
+      setErrorMessage(
+        /bad request/i.test(raw)
+          ? "Programmagegevens konden niet worden geladen. Probeer opnieuw."
+          : raw,
+      );
+      return;
+    }
+
+    if (outlineQuery.data && !outlineQuery.error) {
+      setErrorMessage("");
+    }
+  }, [
+    outlineQuery.error,
+    outlineQuery.data,
+    hierarchyQuery.error,
+    needsFullHierarchy,
+  ]);
+
+  const outlineBlocks = useMemo(() => {
+    const outline = outlineQuery.data;
+    if (!outline || !selectedAthleteId) return [];
+
+    return outline.blocks
+      .filter((block) => block.athlete_id === selectedAthleteId)
+      .map((block) => ({
+        block,
+        athleteName:
+          (block.athlete_id && outline.athleteNames[block.athlete_id]) ||
+          "Geen atleet",
+        weeks: outline.weeksByBlockId[block.id] || [],
+      }));
+  }, [outlineQuery.data, selectedAthleteId]);
+
+  const loading =
+    authLoading ||
+    directoryQuery.isLoading ||
+    (Boolean(selectedAthleteId) &&
+      outlineQuery.isLoading &&
+      !outlineQuery.data);
+
+  const fullHierarchyLoading =
+    needsFullHierarchy &&
+    Boolean(selectedAthleteId) &&
+    ((hierarchyQuery.isLoading && !hierarchyQuery.data) || notesLoading);
 
   const filteredRawBlocks = useMemo(() => {
     if (!selectedAthleteId) return [];
@@ -228,200 +775,246 @@ function RawDataPageContent({
     }
   }
 
-  async function loadRawData() {
-    setLoading(true);
+  async function ensureWeekDetail(weekId: string, force = false) {
+    if (!selectedAthleteId || (!force && weekDetailById[weekId])) return;
+
+    setWeekLoadingIds((current) => {
+      const next = new Set(current);
+      next.add(weekId);
+      return next;
+    });
+    setWeekErrorById((current) => {
+      const next = { ...current };
+      delete next[weekId];
+      return next;
+    });
+
+    try {
+      const detail = await queryClient.fetchQuery({
+        queryKey: queryKeys.programWeekDetail(selectedAthleteId, weekId),
+        queryFn: async () => {
+          const { data, error } = await loadProgramWeekDetail({
+            weekId,
+            athleteId: selectedAthleteId,
+          });
+          if (error || !data) {
+            throw new Error(error || "Weekgegevens laden mislukt.");
+          }
+          return data;
+        },
+      });
+
+      setWeekDetailById((current) => ({
+        ...current,
+        [weekId]: buildRawWeekFromDetail(detail),
+      }));
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Weekgegevens laden mislukt.";
+      setWeekErrorById((current) => ({ ...current, [weekId]: message }));
+    } finally {
+      setWeekLoadingIds((current) => {
+        const next = new Set(current);
+        next.delete(weekId);
+        return next;
+      });
+    }
+  }
+
+  function toggleBlockExpanded(blockId: string) {
+    setExpandedBlockIds((current) => {
+      const next = new Set(current);
+      if (next.has(blockId)) next.delete(blockId);
+      else next.add(blockId);
+      return next;
+    });
+  }
+
+  function toggleWeekExpanded(weekId: string) {
+    const willExpand = !expandedWeekIds.has(weekId);
+    setExpandedWeekIds((current) => {
+      const next = new Set(current);
+      if (next.has(weekId)) next.delete(weekId);
+      else next.add(weekId);
+      return next;
+    });
+    if (willExpand) {
+      void ensureWeekDetail(weekId);
+    }
+  }
+
+  const expandedWeekIdsRef = useRef(expandedWeekIds);
+  expandedWeekIdsRef.current = expandedWeekIds;
+
+  async function softRefreshRawData() {
+    if (!authUserId || !selectedAthleteId) return;
     setErrorMessage("");
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const invalidations: Array<Promise<unknown>> = [
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.programOutline(
+          authUserId,
+          authRole,
+          selectedAthleteId,
+        ),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["program-week-detail", selectedAthleteId],
+      }),
+    ];
 
-    if (!user) {
-      window.location.href = "/login";
-      return;
+    if (needsFullHierarchy) {
+      invalidations.push(
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.programHierarchy(
+            authUserId,
+            authRole,
+            selectedAthleteId,
+          ),
+        }),
+      );
     }
 
-    const { data: profile, error: profileError } = await supabase
-      .from("profiles")
-      .select("*")
-      .eq("id", user.id)
-      .single();
+    await Promise.all(invalidations);
 
-    if (profileError) {
-      setLoading(false);
-      setErrorMessage(profileError.message);
-      return;
+    const weeksToReload = Array.from(expandedWeekIdsRef.current);
+    if (weeksToReload.length > 0) {
+      await Promise.all(
+        weeksToReload.map((weekId) => ensureWeekDetail(weekId, true)),
+      );
     }
-
-    const role = profile?.role || "";
-
-    const { data: hierarchy, error: hierarchyError } = await loadProgramHierarchy({
-      userId: user.id,
-      role,
-    });
-
-    if (hierarchyError || !hierarchy) {
-      setLoading(false);
-      setErrorMessage(hierarchyError || "Kon programmagegevens niet laden");
-      return;
-    }
-
-    const {
-      blocks,
-      weeks,
-      days,
-      exercises,
-      sets: setRowsData,
-      checkins: dayCheckinsData,
-      athleteNames: athleteNameById,
-    } = hierarchy;
-
-    const athleteIds = Array.from(
-      new Set(blocks.map((block) => block.athlete_id).filter(Boolean)),
-    ) as string[];
-
-    if (blocks.length === 0) {
-      setRawBlocks([]);
-      setLoading(false);
-      return;
-    }
-
-    const exerciseIds = exercises.map((exercise) => exercise.id);
-
-    const { data: athleteNotesData, error: athleteNotesError } =
-      exerciseIds.length > 0 && athleteIds.length > 0
-        ? await supabase
-            .from("athlete_exercise_notes")
-            .select("*")
-            .in("athlete_id", athleteIds)
-            .in("program_exercise_id", exerciseIds)
-        : { data: [], error: null };
-
-    if (athleteNotesError) {
-      setLoading(false);
-      setErrorMessage(athleteNotesError.message);
-      return;
-    }
-
-    const weeksByBlock: Record<string, ProgramWeek[]> = {};
-    const daysByWeek: Record<string, ProgramDay[]> = {};
-    const exercisesByDay: Record<string, ProgramExercise[]> = {};
-    const setsByExercise: Record<string, AthleteExerciseSet[]> = {};
-    const athleteNotesByExercise: Record<string, AthleteExerciseNote[]> = {};
-    const dayCheckinsByDay: Record<string, AthleteDayCheckin[]> = {};
-
-    blocks.forEach((block) => {
-      weeksByBlock[block.id] = [];
-    });
-
-    weeks.forEach((week) => {
-      if (!weeksByBlock[week.program_block_id]) weeksByBlock[week.program_block_id] = [];
-      weeksByBlock[week.program_block_id].push(week);
-      daysByWeek[week.id] = [];
-    });
-
-    days.forEach((day) => {
-      if (!daysByWeek[day.program_week_id]) daysByWeek[day.program_week_id] = [];
-      daysByWeek[day.program_week_id].push(day);
-      exercisesByDay[day.id] = [];
-      dayCheckinsByDay[day.id] = [];
-    });
-
-    exercises.forEach((exercise) => {
-      if (!exercisesByDay[exercise.program_day_id]) exercisesByDay[exercise.program_day_id] = [];
-      exercisesByDay[exercise.program_day_id].push(exercise);
-      setsByExercise[exercise.id] = [];
-      athleteNotesByExercise[exercise.id] = [];
-    });
-
-    (setRowsData || []).forEach((row: AthleteExerciseSet) => {
-      if (!setsByExercise[row.program_exercise_id]) setsByExercise[row.program_exercise_id] = [];
-      setsByExercise[row.program_exercise_id].push(row);
-    });
-
-    (athleteNotesData || []).forEach((note: AthleteExerciseNote) => {
-      if (!athleteNotesByExercise[note.program_exercise_id]) {
-        athleteNotesByExercise[note.program_exercise_id] = [];
-      }
-
-      athleteNotesByExercise[note.program_exercise_id].push(note);
-    });
-
-    (dayCheckinsData || []).forEach((checkin: AthleteDayCheckin) => {
-      if (!dayCheckinsByDay[checkin.program_day_id]) {
-        dayCheckinsByDay[checkin.program_day_id] = [];
-      }
-
-      dayCheckinsByDay[checkin.program_day_id].push(checkin);
-    });
-
-    const blockById: Record<string, ProgramBlock> = {};
-    blocks.forEach((block) => {
-      blockById[block.id] = block;
-    });
-
-    const builtBlocks: RawBlock[] = blocks.map((block) => {
-      const athleteName =
-        block.athlete_id && athleteNameById[block.athlete_id]
-          ? athleteNameById[block.athlete_id]
-          : "Geen atleet";
-
-      return {
-        block,
-        athleteName,
-        weeks: (weeksByBlock[block.id] || []).map((week) => ({
-          week,
-          block,
-          athleteName,
-          days: (daysByWeek[week.id] || []).map((day) => {
-            const dayCheckin =
-              (dayCheckinsByDay[day.id] || []).find(
-                (checkin) =>
-                  !block.athlete_id || checkin.athlete_id === block.athlete_id,
-              ) || null;
-
-            return {
-              day,
-              checkin: dayCheckin,
-              exercises: (exercisesByDay[day.id] || []).map((exercise) => {
-              const notes = athleteNotesByExercise[exercise.id] || [];
-              const athleteNoteText = notes
-                .filter(
-                  (note) =>
-                    !block.athlete_id || note.athlete_id === block.athlete_id,
-                )
-                .map((note) => note.notes || "")
-                .filter((note) => note.trim())
-                .join(" | ");
-
-              return {
-                exercise,
-                setRows: (setsByExercise[exercise.id] || []).filter(
-                  (setRow) =>
-                    !block.athlete_id || setRow.athlete_id === block.athlete_id,
-                ),
-                athleteNote: athleteNoteText,
-              };
-            }),
-            };
-          }),
-        })),
-      };
-    });
-
-    setRawBlocks(builtBlocks);
-    setLoading(false);
   }
+
+  /** Outline/hierarchy refetch via React Query focus; this rehydrates expanded week panels. */
+  async function refreshExpandedWeekDetails() {
+    if (!selectedAthleteId) return;
+    await queryClient.invalidateQueries({
+      queryKey: ["program-week-detail", selectedAthleteId],
+    });
+    const weeksToReload = Array.from(expandedWeekIdsRef.current);
+    if (weeksToReload.length === 0) return;
+    await Promise.all(
+      weeksToReload.map((weekId) => ensureWeekDetail(weekId, true)),
+    );
+  }
+
+  // Tab/window focus: RQ refetchOnWindowFocus handles outline/hierarchy; sync open weeks.
+  useEffect(() => {
+    if (!selectedAthleteId) return;
+
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleWeekRefresh = () => {
+      if (document.visibilityState === "hidden") return;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        void refreshExpandedWeekDetails();
+      }, 250);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        scheduleWeekRefresh();
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("focus", scheduleWeekRefresh);
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("focus", scheduleWeekRefresh);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional dependency set
+  }, [selectedAthleteId]);
+
+  // Auto-refresh when switching Alle data / compare / progression (skip initial mount).
+  const skipNextViewModeRefreshRef = useRef(true);
+  useEffect(() => {
+    if (skipNextViewModeRefreshRef.current) {
+      skipNextViewModeRefreshRef.current = false;
+      return;
+    }
+    void softRefreshRawData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- viewMode is the trigger
+  }, [viewMode]);
 
   function formatDate(date: string | null) {
     if (!date) return "";
 
-    const parsedDate = new Date(date);
+    const parsedDate = new Date(`${date}T12:00:00`);
+    if (Number.isNaN(parsedDate.getTime())) return "";
+
     const day = parsedDate.getDate();
     const month = parsedDate.toLocaleDateString("nl-NL", { month: "long" });
     const year = String(parsedDate.getFullYear()).slice(-2);
 
     return `${day} ${month} '${year}`;
+  }
+
+  function toWeekBlock(block: ProgramBlock): WeekProgramBlock {
+    return {
+      id: block.id,
+      title: block.title,
+      description: block.description ?? null,
+      athlete_id: block.athlete_id,
+      start_date: block.start_date,
+      macrocycle_id: block.macrocycle_id,
+    };
+  }
+
+  function toWeekProgramWeek(week: ProgramWeek): WeekProgramWeek {
+    return {
+      id: week.id,
+      title: week.title,
+      week_number: week.week_number,
+      program_block_id: week.program_block_id,
+    };
+  }
+
+  function toWeekProgramDay(day: ProgramDay): WeekProgramDay {
+    return {
+      id: day.id,
+      title: day.title,
+      day_number: day.day_number,
+      program_week_id: day.program_week_id,
+      notes: day.notes ?? null,
+      warmup: day.warmup ?? null,
+      scheduled_date: day.scheduled_date ?? null,
+    };
+  }
+
+  function getOutlineWeekDateRangeLabel(
+    block: ProgramBlock,
+    week: ProgramWeek,
+    blockWeeks: ProgramWeek[],
+  ) {
+    const weekBlock = toWeekBlock(block);
+    const programWeek = toWeekProgramWeek(week);
+    const weeks = blockWeeks.map(toWeekProgramWeek);
+    return formatDateRangeLabel(
+      getWeekStartDateObject(weekBlock, programWeek, weeks),
+      getWeekEndDateObject(weekBlock, programWeek, weeks),
+      "",
+    );
+  }
+
+  function getRawDayDateLabel(rawWeek: RawWeek, rawDay: RawDay) {
+    const weekBlock = toWeekBlock(rawWeek.block);
+    const programWeek = toWeekProgramWeek(rawWeek.week);
+    const weekDays = rawWeek.days.map((item) => toWeekProgramDay(item.day));
+    const label = getDayDateLabelForProgramDay(
+      weekBlock,
+      programWeek,
+      toWeekProgramDay(rawDay.day),
+      weekDays,
+    );
+    return label === "Geen datum" ? "" : label;
+  }
+
+  function formatWeekCountLabel(weekCount: number) {
+    if (weekCount === 1) return "1 week";
+    return `${weekCount} weken`;
   }
 
   function parseNumberValue(value: string | null | undefined) {
@@ -481,15 +1074,7 @@ function RawDataPageContent({
 
     if (athleteAverage !== "-") return athleteAverage;
 
-    const load = (exercise.load || "").trim();
-
-    if (!load) return "-";
-    if (load.includes("%")) return load;
-    if (load.toLowerCase().includes("kg")) {
-      return load.replace("KG", "").replace("kg", "").trim() || "-";
-    }
-
-    return load;
+    return resolveEffectiveSetWeight(exercise, null) || "-";
   }
 
   function getProgramLoad(exercise: ProgramExercise) {
@@ -606,47 +1191,185 @@ function RawDataPageContent({
   }
 
   function getDisplaySetWeight(exercise: ProgramExercise, row: AthleteExerciseSet) {
-    const athleteWeight = row.weight?.trim();
-
-    if (athleteWeight) return athleteWeight;
-
-    const load = exercise.load?.trim() || "";
-
-    if (!load) return "-";
-    if (load.includes("%")) return load;
-    if (load.toLowerCase().includes("kg")) {
-      return load.replace("KG", "").replace("kg", "").trim() || "-";
-    }
-
-    return load;
+    const resolved = resolveEffectiveSetWeight(exercise, row.weight);
+    return resolved || "-";
   }
 
   function getDisplaySetRpe(exercise: ProgramExercise, row: AthleteExerciseSet) {
     return row.rpe?.trim() || exercise.rpe?.trim() || "-";
   }
 
+  function getEditableSetFieldValue(
+    exercise: ProgramExercise,
+    row: AthleteExerciseSet,
+    field: EditableSetField,
+  ) {
+    const raw = normalizeEditableSetValue(row[field] || "");
+    if (raw) return raw;
+
+    if (field === "weight") {
+      const display = getDisplaySetWeight(exercise, row);
+      if (!display || display === "-" || display.includes("%")) return "";
+      return normalizeEditableSetValue(display);
+    }
+
+    if (field === "reps") {
+      const display = getDisplaySetReps(exercise, row);
+      return display === "-" ? "" : display;
+    }
+
+    const display = getDisplaySetRpe(exercise, row);
+    return display === "-" ? "" : display;
+  }
+
+  function patchSetRowsInExercises(
+    exercises: RawExerciseRow[],
+    nextRow: AthleteExerciseSet,
+  ) {
+    return exercises.map((exerciseRow) => {
+      if (exerciseRow.exercise.id !== nextRow.program_exercise_id) {
+        return exerciseRow;
+      }
+
+      const remaining = exerciseRow.setRows.filter(
+        (setRow) => setRow.set_number !== nextRow.set_number,
+      );
+
+      return {
+        ...exerciseRow,
+        setRows: [...remaining, nextRow],
+      };
+    });
+  }
+
+  function patchSetRowsInRawWeek(week: RawWeek, nextRow: AthleteExerciseSet) {
+    return {
+      ...week,
+      days: week.days.map((day) => ({
+        ...day,
+        exercises: patchSetRowsInExercises(day.exercises, nextRow),
+      })),
+    };
+  }
+
+  function applyLocalSetUpdate(nextRow: AthleteExerciseSet) {
+    setWeekDetailById((current) => {
+      const next: Record<string, RawWeek> = {};
+      let changed = false;
+
+      for (const [weekId, week] of Object.entries(current)) {
+        const patched = patchSetRowsInRawWeek(week, nextRow);
+        next[weekId] = patched;
+        if (patched !== week) changed = true;
+      }
+
+      return changed ? next : current;
+    });
+
+    setRawBlocks((current) =>
+      current.map((block) => ({
+        ...block,
+        weeks: block.weeks.map((week) => patchSetRowsInRawWeek(week, nextRow)),
+      })),
+    );
+  }
+
+  async function saveEditableSetField(
+    exercise: ProgramExercise,
+    setRow: AthleteExerciseSet,
+    field: EditableSetField,
+    value: string,
+  ) {
+    if (!canEditLoggedSets || !selectedAthleteId) return false;
+
+    const saveKey = `${exercise.id}:${setRow.set_number}:${field}`;
+    const athleteId = setRow.athlete_id || selectedAthleteId;
+    const previousRow: AthleteExerciseSet = {
+      program_exercise_id: exercise.id,
+      athlete_id: athleteId,
+      set_number: setRow.set_number,
+      reps: setRow.reps || "",
+      weight: setRow.weight || "",
+      rpe: setRow.rpe || "",
+      updated_at: setRow.updated_at || null,
+      created_at: setRow.created_at || null,
+      id: setRow.id,
+    };
+    const nextRow: AthleteExerciseSet = {
+      ...previousRow,
+      reps: field === "reps" ? value : previousRow.reps,
+      weight: field === "weight" ? value : previousRow.weight,
+      rpe: field === "rpe" ? value : previousRow.rpe,
+      updated_at: new Date().toISOString(),
+    };
+
+    setSetEditError("");
+    setSavingSetKey(saveKey);
+    applyLocalSetUpdate(nextRow);
+
+    try {
+      const { error, queued } = await persistAthleteSetRow({
+        program_exercise_id: nextRow.program_exercise_id,
+        athlete_id: nextRow.athlete_id,
+        set_number: nextRow.set_number,
+        reps: nextRow.reps,
+        weight: nextRow.weight,
+        rpe: nextRow.rpe,
+      });
+
+      if (error && !queued) {
+        applyLocalSetUpdate(previousRow);
+        setSetEditError(error.message || "Set opslaan mislukt");
+        return false;
+      }
+
+      void queryClient.invalidateQueries({
+        queryKey: ["program-week-detail", selectedAthleteId],
+      });
+
+      if (needsFullHierarchy && authUserId) {
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.programHierarchy(
+            authUserId,
+            authRole,
+            selectedAthleteId,
+          ),
+        });
+      }
+
+      return true;
+    } catch (error) {
+      applyLocalSetUpdate(previousRow);
+      setSetEditError(
+        error instanceof Error ? error.message : "Set opslaan mislukt",
+      );
+      return false;
+    } finally {
+      setSavingSetKey("");
+    }
+  }
+
+  /** Derived columns share formatCanonicalSetMetrics with Statistics charts. */
+  function getCanonicalSetMetrics(
+    exercise: ProgramExercise,
+    row: AthleteExerciseSet,
+  ) {
+    return formatCanonicalSetMetrics({
+      coachLoad: exercise.load,
+      coachReps: exercise.reps,
+      exerciseName: exercise.name,
+      athleteWeight: row.weight,
+      athleteReps: row.reps,
+      athleteRpe: row.rpe,
+      athleteRowExists: Boolean(row.athlete_id?.trim()),
+    });
+  }
+
   function getEstimatedOneRepMaxNumber(
     exercise: ProgramExercise,
     row: AthleteExerciseSet,
   ) {
-    const weightValue = getDisplaySetWeight(exercise, row);
-    const repsValue = getDisplaySetReps(exercise, row);
-
-    if (!weightValue || weightValue === "-" || weightValue.includes("%")) {
-      return null;
-    }
-
-    const weight = parseNumberValue(weightValue);
-    const reps = parseNumberValue(repsValue);
-
-    if (weight === null || reps === null || weight <= 0 || reps <= 0) {
-      return null;
-    }
-
-    // Brzycki formula — rounded to whole number
-    const denominator = 1.0278 - 0.0278 * reps;
-    if (denominator <= 0) return null;
-    return Math.round(weight / denominator);
+    return getCanonicalSetMetrics(exercise, row).e1rm;
   }
 
   function getEstimatedOneRepMax(exercise: ProgramExercise, row: AthleteExerciseSet) {
@@ -658,38 +1381,17 @@ function RawDataPageContent({
   }
 
   function getSetTonnage(exercise: ProgramExercise, row: AthleteExerciseSet) {
-    const weightValue = getDisplaySetWeight(exercise, row);
-    const repsValue = getDisplaySetReps(exercise, row);
-
-    if (!weightValue || weightValue === "-" || weightValue.includes("%")) {
-      return "-";
-    }
-
-    const weight = parseNumberValue(weightValue);
-    const reps = parseNumberValue(repsValue);
-
-    if (weight === null || reps === null || weight <= 0 || reps <= 0) {
-      return "-";
-    }
-
-    return `${formatAverageValue(weight * reps)}kg`;
+    const tonnage = getCanonicalSetMetrics(exercise, row).tonnage;
+    if (tonnage === null) return "-";
+    return `${formatAverageValue(tonnage)}kg`;
   }
 
   function getSetIntensity(exercise: ProgramExercise, row: AthleteExerciseSet) {
-    const weightValue = getDisplaySetWeight(exercise, row);
-
-    if (!weightValue || weightValue === "-" || weightValue.includes("%")) {
-      return "-";
-    }
-
-    const weight = parseNumberValue(weightValue);
-    const e1rm = getEstimatedOneRepMaxNumber(exercise, row);
-
-    if (weight === null || e1rm === null || weight <= 0 || e1rm <= 0) {
-      return "-";
-    }
-
-    return `${formatAverageValue((weight / e1rm) * 100)}%`;
+    const intensity = intensityPctFromCanonical(
+      getCanonicalSetMetrics(exercise, row),
+    );
+    if (intensity === null) return "-";
+    return `${formatAverageValue(intensity)}%`;
   }
 
   function renderExerciseRows(exercises: RawExerciseRow[]) {
@@ -714,10 +1416,15 @@ function RawDataPageContent({
       : "grid-cols-[1.35fr_0.35fr_0.5fr_0.6fr_0.55fr_0.65fr]";
 
     return (
-      <div className="-mx-1 overflow-x-auto px-1 md:mx-0 md:overflow-visible md:px-0">
-        <div className="w-full min-w-[560px] md:min-w-0">
+      <div className="table-compact-wrap -mx-1 overflow-x-auto px-1 md:mx-0 md:overflow-visible md:px-0">
+        {setEditError ? (
+          <div className="mb-2 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-300">
+            {setEditError}
+          </div>
+        ) : null}
+        <div className="w-full min-w-[560px] overflow-hidden border border-app-border md:min-w-0">
           <div
-            className={`grid ${gridColumns} gap-2 px-2 py-1.5 bg-app-surface-hover rounded-lg text-[10px] font-semibold tracking-wide text-app-subtle uppercase leading-none`}
+            className={`grid ${gridColumns} gap-2 border-b border-app-border bg-app-surface-hover px-2 py-1.5 text-[10px] font-semibold uppercase leading-none tracking-wide text-app-subtle`}
           >
             <div>Oefening</div>
             <div>Set</div>
@@ -728,27 +1435,82 @@ function RawDataPageContent({
             {showNotes && <div>Athlete notes</div>}
             {showNotes && <div>Coach notes</div>}
             {showNotes && <div>Tonnage</div>}
-            {showNotes && <div>Intensiteit</div>}
+            {showNotes && (
+              <div title="Gewicht t.o.v. set-e1RM (charts gebruiken 1RM-in-effect)">
+                Intensiteit
+                <span className="mt-0.5 block normal-case tracking-normal text-app-muted">
+                  vs set-e1RM
+                </span>
+              </div>
+            )}
           </div>
 
-          <div className="mt-1 space-y-1">
+          <div>
             {displayRows.map(({ rawRow, setRow }) => {
               const { exercise, athleteNote } = rawRow;
+              const rowBusyPrefix = `${exercise.id}:${setRow.set_number}:`;
+              const rowBusy = savingSetKey.startsWith(rowBusyPrefix);
 
               return (
                 <div
                   key={`${exercise.id}-${setRow.set_number}`}
-                  className={`grid ${gridColumns} gap-2 px-2 py-1.5 bg-app-surface-muted border border-app-border rounded-lg text-[12px] leading-tight text-app-text items-start`}
+                  className={`grid ${gridColumns} items-start gap-2 border-b border-app-border px-2 py-1.5 text-[12px] leading-tight text-app-text last:border-b-0 ${
+                    rowBusy ? "opacity-70" : ""
+                  }`}
                 >
                   <div className="font-semibold break-words">
                     {exercise.name || "Oefening"}
                   </div>
 
-                  <div>1</div>
-                  <div>{getDisplaySetReps(exercise, setRow)}</div>
-                  <div>{getDisplaySetWeight(exercise, setRow)}</div>
-                  <div>{getDisplaySetRpe(exercise, setRow)}</div>
-                  <div>{getEstimatedOneRepMax(exercise, setRow)}</div>
+                  {/* Each row is one set — show count 1, not set_number index. */}
+                  <div className="min-h-[44px] flex items-center md:min-h-0">
+                    1
+                  </div>
+                  <EditableRawSetCell
+                    label="Reps"
+                    displayValue={getDisplaySetReps(exercise, setRow)}
+                    initialEditValue={getEditableSetFieldValue(
+                      exercise,
+                      setRow,
+                      "reps",
+                    )}
+                    canEdit={canEditLoggedSets}
+                    busy={rowBusy}
+                    onCommit={(value) =>
+                      saveEditableSetField(exercise, setRow, "reps", value)
+                    }
+                  />
+                  <EditableRawSetCell
+                    label="Kg / Load"
+                    displayValue={getDisplaySetWeight(exercise, setRow)}
+                    initialEditValue={getEditableSetFieldValue(
+                      exercise,
+                      setRow,
+                      "weight",
+                    )}
+                    canEdit={canEditLoggedSets}
+                    busy={rowBusy}
+                    onCommit={(value) =>
+                      saveEditableSetField(exercise, setRow, "weight", value)
+                    }
+                  />
+                  <EditableRawSetCell
+                    label="RPE"
+                    displayValue={getDisplaySetRpe(exercise, setRow)}
+                    initialEditValue={getEditableSetFieldValue(
+                      exercise,
+                      setRow,
+                      "rpe",
+                    )}
+                    canEdit={canEditLoggedSets}
+                    busy={rowBusy}
+                    onCommit={(value) =>
+                      saveEditableSetField(exercise, setRow, "rpe", value)
+                    }
+                  />
+                  <div className="min-h-[44px] flex items-center md:min-h-0">
+                    {getEstimatedOneRepMax(exercise, setRow)}
+                  </div>
 
                   {showNotes && (
                     <div className="text-[11px] leading-tight text-app-text whitespace-pre-wrap">
@@ -960,15 +1722,13 @@ function RawDataPageContent({
       );
     }
 
-    const coachLoad = (row.exercise.load || "").trim();
+    const resolved = resolveEffectiveSetWeight(row.exercise, null);
+    if (!resolved) return "-";
 
-    if (!coachLoad) return "-";
+    const coachLoadNumber = parseProgressionNumber(resolved);
+    if (coachLoadNumber === null) return resolved.includes("%") ? resolved : "-";
 
-    const coachLoadNumber = parseProgressionNumber(coachLoad);
-
-    if (coachLoadNumber === null) return "-";
-
-    if (coachLoad.includes("%")) {
+    if (resolved.includes("%")) {
       return `${formatProgressionNumber(coachLoadNumber)}%`;
     }
 
@@ -1069,6 +1829,9 @@ function RawDataPageContent({
 
     rawBlock.weeks.forEach((rawWeek) => {
       rawWeek.days.forEach((rawDay) => {
+        const occurrenceByIdentity = new Map<string, number>();
+        const daySlot = daySlotKey(rawDay.day);
+
         rawDay.exercises.forEach((row, exerciseIndex) => {
           const baseName = row.exercise.name || "Oefening";
           const cleanName = normalizeProgressionExerciseName(baseName);
@@ -1079,19 +1842,16 @@ function RawDataPageContent({
           const exerciseNumber =
             row.exercise.exercise_number || exerciseIndex + 1;
           const prescription = getProgressionExercisePrescription(row);
+          const prescriptionKey = prescription.toLowerCase();
+          const identity = `name:${cleanName}__${prescriptionKey}`;
+          const occurrence = occurrenceByIdentity.get(identity) || 0;
+          occurrenceByIdentity.set(identity, occurrence + 1);
 
           /*
-            Belangrijk:
-            De key bevat dag + volgorde + voorschrift + exercise_number.
-            Meerdere rijen met hetzelfde voorschrift (bijv. drie 1x2 bench)
-            blijven apart; varianten met ander voorschrift ook (1x3 vs 4x5).
+            Align same weekday + name + prescription across weeks by occurrence,
+            not absolute exercise_number (order often differs per week).
           */
-          const key = [
-            cleanName,
-            rawDay.day.day_number,
-            prescription.toLowerCase(),
-            String(exerciseNumber),
-          ].join("__");
+          const key = [daySlot, identity, String(occurrence)].join("__");
 
           if (!rowMap.has(key)) {
             rowMap.set(key, {
@@ -1352,86 +2112,209 @@ function RawDataPageContent({
     );
   }
 
-  function renderAllData() {
-    return (
-      <div className="space-y-10">
-        {filteredRawBlocks.map((rawBlock) => (
-          <div
-            key={rawBlock.block.id}
-            className="bg-app-surface rounded-2xl border border-app-border p-4 md:p-5"
+  function renderExpandedWeekBody(weekId: string) {
+    if (weekLoadingIds.has(weekId) && !weekDetailById[weekId]) {
+      return (
+        <div className="rounded-xl border border-app-border bg-app-surface-muted px-3 py-3 text-sm text-app-muted">
+          Week laden...
+        </div>
+      );
+    }
+
+    if (weekErrorById[weekId] && !weekDetailById[weekId]) {
+      return (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-3 text-sm text-red-400">
+          {weekErrorById[weekId]}
+          <button
+            type="button"
+            onClick={() => void ensureWeekDetail(weekId, true)}
+            className="ml-2 inline-flex min-h-[44px] items-center rounded-lg border border-red-500/40 px-3 text-xs font-semibold text-red-300 app-focus-ring md:min-h-[32px]"
           >
-            <div className="mb-4">
-              <h2 className="text-[18px] font-semibold tracking-tight text-app-text">
-                {rawBlock.block.title || "Block"}
-              </h2>
+            Opnieuw
+          </button>
+        </div>
+      );
+    }
 
-              <p className="text-sm text-app-muted mt-1">
-                {rawBlock.athleteName}
-                {rawBlock.block.start_date
-                  ? ` · start ${formatDate(rawBlock.block.start_date)}`
-                  : ""}
-              </p>
-            </div>
+    const rawWeek = weekDetailById[weekId];
+    if (!rawWeek) {
+      return (
+        <div className="rounded-xl border border-app-border bg-app-surface-muted px-3 py-3 text-sm text-app-muted">
+          Week laden...
+        </div>
+      );
+    }
 
-            {rawBlock.weeks.length === 0 ? (
-              <div className="bg-app-surface-muted rounded-2xl p-4 text-sm text-app-muted">
-                Geen weken in dit block.
-              </div>
-            ) : (
-              <div className="space-y-8">
-                {rawBlock.weeks.map((rawWeek) => (
-                  <div key={rawWeek.week.id} className="space-y-5">
-                    <h3 className="text-[15px] font-semibold tracking-tight text-app-text">
-                      {rawWeek.week.title || `Week ${rawWeek.week.week_number}`}
-                    </h3>
+    if (rawWeek.days.length === 0) {
+      return (
+        <div className="rounded-xl bg-app-surface-muted p-4 text-sm text-app-muted">
+          Geen dagen in deze week.
+        </div>
+      );
+    }
 
-                    {rawWeek.days.length === 0 ? (
-                      <div className="bg-app-surface-muted rounded-2xl p-4 text-sm text-app-muted">
-                        Geen dagen in deze week.
-                      </div>
-                    ) : (
-                      <div className="space-y-6">
-                        {rawWeek.days.map((rawDay) => (
-                          <div key={rawDay.day.id}>
-                            <h4 className="text-[14px] font-semibold text-app-text mb-2">
-                              {rawDay.day.title || "Dag"}
-                            </h4>
+    return (
+      <div className="space-y-6">
+        {rawWeek.days.map((rawDay) => {
+          const dayDateLabel = getRawDayDateLabel(rawWeek, rawDay);
 
-                            {renderDayExternals(rawDay)}
+          return (
+          <div key={rawDay.day.id}>
+            <h4 className="mb-2 text-[14px] font-semibold text-app-text">
+              {rawDay.day.title || "Dag"}
+              {dayDateLabel ? (
+                <span className="ml-2 font-medium text-app-muted">
+                  · {dayDateLabel}
+                </span>
+              ) : null}
+            </h4>
 
-                            {showNotes && rawDay.day.warmup?.trim() && (
-                              <div className="mb-2 bg-app-accent/10 border border-app-accent/25 rounded-xl p-2">
-                                <p className="text-[10px] font-semibold tracking-wide text-app-accent uppercase">
-                                  Warmup
-                                </p>
-                                <p className="text-xs text-app-text whitespace-pre-wrap">
-                                  {rawDay.day.warmup}
-                                </p>
-                              </div>
-                            )}
+            {renderDayExternals(rawDay)}
 
-                            {showNotes && rawDay.day.notes?.trim() && (
-                              <div className="mb-2 bg-amber-500/10 border border-amber-500/25 rounded-xl p-2">
-                                <p className="text-[10px] font-semibold tracking-wide text-amber-400 uppercase">
-                                  Dag notes
-                                </p>
-                                <p className="text-xs text-app-text whitespace-pre-wrap">
-                                  {rawDay.day.notes}
-                                </p>
-                              </div>
-                            )}
-
-                            {renderExerciseRows(rawDay.exercises)}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
+            {showNotes && rawDay.day.warmup?.trim() && (
+              <div className="mb-2 rounded-xl border border-app-accent/25 bg-app-accent/10 p-2">
+                <p className="text-[10px] font-semibold tracking-wide text-app-accent uppercase">
+                  Warmup
+                </p>
+                <p className="whitespace-pre-wrap text-xs text-app-text">
+                  {rawDay.day.warmup}
+                </p>
               </div>
             )}
+
+            {showNotes && rawDay.day.notes?.trim() && (
+              <div className="mb-2 rounded-xl border border-amber-500/25 bg-amber-500/10 p-2">
+                <p className="text-[10px] font-semibold tracking-wide text-amber-400 uppercase">
+                  Dag notes
+                </p>
+                <p className="whitespace-pre-wrap text-xs text-app-text">
+                  {rawDay.day.notes}
+                </p>
+              </div>
+            )}
+
+            {renderExerciseRows(rawDay.exercises)}
           </div>
-        ))}
+          );
+        })}
+      </div>
+    );
+  }
+
+  function renderAllData() {
+    if (outlineBlocks.length === 0) {
+      return (
+        <div className="rounded-2xl border border-app-border bg-app-surface p-6 text-app-muted">
+          Geen raw data gevonden.
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-3">
+        {outlineBlocks.map((outlineBlock) => {
+          const blockId = outlineBlock.block.id;
+          const blockExpanded = expandedBlockIds.has(blockId);
+          const weekCount = outlineBlock.weeks.length;
+
+          return (
+            <div
+              key={blockId}
+              className="overflow-hidden rounded-2xl border border-app-border bg-app-surface"
+            >
+              <button
+                type="button"
+                onClick={() => toggleBlockExpanded(blockId)}
+                aria-expanded={blockExpanded}
+                className="flex min-h-[44px] w-full items-start gap-3 px-4 py-3 text-left transition hover:bg-app-surface-hover app-focus-ring md:px-5"
+              >
+                <span className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-app-border bg-app-surface-muted text-app-muted md:h-9 md:w-9">
+                  {blockExpanded ? (
+                    <ChevronDown className="h-4 w-4" aria-hidden />
+                  ) : (
+                    <ChevronRight className="h-4 w-4" aria-hidden />
+                  )}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[17px] font-semibold tracking-tight text-app-text">
+                    {outlineBlock.block.title || "Block"}
+                  </span>
+                  <span className="mt-0.5 block text-sm text-app-muted">
+                    {outlineBlock.athleteName}
+                    {outlineBlock.block.start_date
+                      ? ` · start ${formatDate(outlineBlock.block.start_date)}`
+                      : ""}
+                    {` · ${formatWeekCountLabel(weekCount)}`}
+                  </span>
+                </span>
+              </button>
+
+              {blockExpanded ? (
+                <div className="border-t border-app-border px-3 pb-3 pt-2 md:px-4">
+                  {weekCount === 0 ? (
+                    <div className="rounded-xl bg-app-surface-muted p-4 text-sm text-app-muted">
+                      Geen weken in dit block.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {outlineBlock.weeks.map((week) => {
+                        const weekExpanded = expandedWeekIds.has(week.id);
+                        const weekDateRange = getOutlineWeekDateRangeLabel(
+                          outlineBlock.block,
+                          week,
+                          outlineBlock.weeks,
+                        );
+
+                        return (
+                          <div
+                            key={week.id}
+                            className="overflow-hidden rounded-xl border border-app-border bg-app-surface-muted/40"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => toggleWeekExpanded(week.id)}
+                              aria-expanded={weekExpanded}
+                              className="flex min-h-[44px] w-full items-center gap-3 px-3 py-2.5 text-left transition hover:bg-app-surface-hover app-focus-ring"
+                            >
+                              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-app-border bg-app-surface text-app-muted md:h-8 md:w-8">
+                                {weekExpanded ? (
+                                  <ChevronDown className="h-4 w-4" aria-hidden />
+                                ) : (
+                                  <ChevronRight className="h-4 w-4" aria-hidden />
+                                )}
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block text-[15px] font-semibold tracking-tight text-app-text">
+                                  {week.title || `Week ${week.week_number}`}
+                                </span>
+                                {weekDateRange ? (
+                                  <span className="mt-0.5 block text-xs text-app-muted">
+                                    {weekDateRange}
+                                  </span>
+                                ) : null}
+                              </span>
+                              {weekLoadingIds.has(week.id) ? (
+                                <span className="shrink-0 text-xs text-app-muted">
+                                  Laden…
+                                </span>
+                              ) : null}
+                            </button>
+
+                            {weekExpanded ? (
+                              <div className="border-t border-app-border bg-app-surface px-3 py-3 md:px-4">
+                                {renderExpandedWeekBody(week.id)}
+                              </div>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
       </div>
     );
   }
@@ -1709,10 +2592,55 @@ function RawDataPageContent({
     );
   }
 
-  function downloadCsv() {
+  async function downloadCsv() {
+    if (!authUserId || !selectedAthleteId) return;
+
+    let blocksForExport = filteredRawBlocks;
+
+    if (blocksForExport.length === 0 || viewMode === "all") {
+      try {
+        const hierarchy = await queryClient.fetchQuery({
+          queryKey: queryKeys.programHierarchy(
+            authUserId,
+            authRole,
+            selectedAthleteId,
+          ),
+          queryFn: async () => {
+            const { loadProgramHierarchy } = await import("@/lib/programData");
+            const { data, error } = await loadProgramHierarchy({
+              userId: authUserId,
+              role: authRole,
+              athleteId: selectedAthleteId,
+            });
+            if (error || !data) {
+              throw new Error(error || "Export laden mislukt.");
+            }
+            return data;
+          },
+        });
+
+        const built = await buildRawBlocksFromHierarchy(
+          hierarchy,
+          selectedAthleteId,
+        );
+        if (built.error) {
+          setErrorMessage(built.error);
+          return;
+        }
+        blocksForExport = built.blocks.filter(
+          (rawBlock) => rawBlock.block.athlete_id === selectedAthleteId,
+        );
+      } catch (error) {
+        setErrorMessage(
+          error instanceof Error ? error.message : "Export laden mislukt.",
+        );
+        return;
+      }
+    }
+
     const lines = ["block,week,day,exercise,set,reps,weight,rpe,bw,recovery,fatigue"];
 
-    for (const rawBlock of filteredRawBlocks) {
+    for (const rawBlock of blocksForExport) {
       for (const rawWeek of rawBlock.weeks) {
         for (const rawDay of rawWeek.days) {
           for (const row of rawDay.exercises) {
@@ -1772,100 +2700,68 @@ function RawDataPageContent({
             : "min-w-0 flex-1 p-4 pb-24 md:p-6"
         }
       >
-          <div
-            className={`flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-4 ${
-              compactShell ? "mb-3" : "mb-6"
-            }`}
-          >
-            <div className="min-w-0">
-              {!embeddedInUnifiedPage && (
-                <>
-                  <h1
-                    className={`font-semibold tracking-tight text-app-text ${
-                      compactShell ? "text-lg" : "text-[20px] md:text-[24px]"
-                    }`}
+          {!embeddedInUnifiedPage ? (
+            <div
+              className={`flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-4 ${
+                compactShell ? "mb-3" : "mb-6"
+              }`}
+            >
+              <div className="min-w-0">
+                <h1
+                  className={`font-semibold tracking-tight text-app-text ${
+                    compactShell ? "text-lg" : "text-[20px] md:text-[24px]"
+                  }`}
+                >
+                  Raw Data
+                </h1>
+                {!compactShell && (
+                  <p className="mt-1 text-[13px] text-app-muted">
+                    Bekijk alle data, vergelijk weken of bekijk progression per
+                    block.
+                  </p>
+                )}
+              </div>
+
+              {!compactShell && (
+                <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-end">
+                  <button
+                    type="button"
+                    onClick={() => void downloadCsv()}
+                    className="app-btn-secondary min-h-[44px] text-sm"
                   >
-                    Raw Data
-                  </h1>
-                  {!compactShell && (
-                    <p className="mt-1 text-[13px] text-app-muted">
-                      Bekijk alle data, vergelijk weken of bekijk progression per block.
+                    Export CSV
+                  </button>
+                  <div className="w-full min-w-0 sm:min-w-[280px]">
+                    <p className="mb-1 text-[11px] font-medium tracking-wide text-app-subtle uppercase">
+                      Atleet
                     </p>
-                  )}
-                </>
+
+                    <select
+                      value={selectedAthleteId}
+                      onChange={(e) => setSelectedAthleteId(e.target.value)}
+                      className="app-focus-ring min-h-[44px] w-full rounded-xl border border-app-border bg-app-surface px-3 py-2 text-sm text-app-text outline-none"
+                    >
+                      {!selectedAthleteId && (
+                        <option value="">Kies atleet</option>
+                      )}
+                      {athleteOptions.map((athlete) => (
+                        <option key={athlete.id} value={athlete.id}>
+                          {athlete.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
               )}
             </div>
-
-            {!compactShell && (
-              <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-end">
-                <button
-                  type="button"
-                  onClick={downloadCsv}
-                  className="app-btn-secondary min-h-[44px] text-sm"
-                >
-                  Export CSV
-                </button>
-                <div className="w-full min-w-0 sm:min-w-[280px]">
-                  <p className="text-[11px] font-medium tracking-wide text-app-subtle uppercase mb-1">
-                    Atleet
-                  </p>
-
-                  <select
-                    value={selectedAthleteId}
-                    onChange={(e) => setSelectedAthleteId(e.target.value)}
-                    className="min-h-[44px] w-full bg-app-surface border border-app-border rounded-xl px-3 py-2 text-sm outline-none text-app-text app-focus-ring"
-                  >
-                    {!selectedAthleteId && (
-                      <option value="">Kies atleet</option>
-                    )}
-                    {athleteOptions.map((athlete) => (
-                      <option key={athlete.id} value={athlete.id}>
-                        {athlete.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            )}
-
-            {!embeddedInUnifiedPage && (
-              <button
-                type="button"
-                onClick={loadRawData}
-                className="app-btn-primary min-h-[44px]"
-              >
-                Ververs
-              </button>
-            )}
-          </div>
-
-          {embeddedInUnifiedPage && (
-            <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-end">
-              <div className="w-full min-w-0 sm:min-w-[280px]">
-                <p className="text-[11px] font-medium tracking-wide text-app-subtle uppercase mb-1">
-                  Atleet
-                </p>
-                <select
-                  value={selectedAthleteId}
-                  onChange={(e) => setSelectedAthleteId(e.target.value)}
-                  className="min-h-[44px] w-full bg-app-surface border border-app-border rounded-xl px-3 py-2 text-sm outline-none text-app-text app-focus-ring"
-                >
-                  {!selectedAthleteId && <option value="">Kies atleet</option>}
-                  {athleteOptions.map((athlete) => (
-                    <option key={athlete.id} value={athlete.id}>
-                      {athlete.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <button
-                type="button"
-                onClick={loadRawData}
-                className="app-btn-primary min-h-[44px]"
-              >
-                Ververs
-              </button>
-            </div>
+          ) : (
+            /* Same topbar athlete select as Overzicht — shared via ?athlete=. */
+            <StatsFilterBar
+              athleteOnly
+              athleteOptions={athleteOptions}
+              selectedAthleteId={selectedAthleteId}
+              onAthleteChange={setSelectedAthleteId}
+            />
           )}
 
           {loading && (
@@ -1880,105 +2776,18 @@ function RawDataPageContent({
             </div>
           )}
 
-          {!loading && !errorMessage && rawBlocks.length === 0 && (
+          {!loading &&
+            !errorMessage &&
+            outlineBlocks.length === 0 &&
+            Boolean(selectedAthleteId) && (
             <div className="bg-app-surface rounded-2xl border border-app-border p-6 text-app-muted">
               Geen raw data gevonden.
             </div>
           )}
 
-          {!loading && !errorMessage && rawBlocks.length > 0 && (
-            <>
-              <div className="bg-app-surface rounded-2xl border border-app-border p-4 mb-4">
-                <div className="flex flex-wrap items-end gap-3">
-                  <div>
-                    <p className="text-[11px] font-medium tracking-wide text-app-subtle uppercase mb-1">
-                      Weergave
-                    </p>
-                    <div className="-mx-1 flex max-w-full gap-1 overflow-x-auto rounded-xl border border-app-border bg-app-surface-muted p-1 scrollbar-none sm:mx-0">
-                      <button
-                        type="button"
-                        onClick={() => switchMode("all")}
-                        className={`min-h-[40px] shrink-0 whitespace-nowrap px-4 py-2 rounded-lg text-sm font-semibold transition app-focus-ring ${
-                          viewMode === "all"
-                            ? "bg-app-accent text-white"
-                            : "text-app-muted hover:bg-app-surface-hover hover:text-app-text"
-                        }`}
-                      >
-                        Alle data
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => switchMode("week")}
-                        className={`min-h-[40px] shrink-0 whitespace-nowrap px-4 py-2 rounded-lg text-sm font-semibold transition app-focus-ring ${
-                          viewMode === "week"
-                            ? "bg-app-accent text-white"
-                            : "text-app-muted hover:bg-app-surface-hover hover:text-app-text"
-                        }`}
-                      >
-                        2 weken vergelijken
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => switchMode("progression")}
-                        className={`min-h-[40px] shrink-0 whitespace-nowrap px-4 py-2 rounded-lg text-sm font-semibold transition app-focus-ring ${
-                          viewMode === "progression"
-                            ? "bg-app-accent text-white"
-                            : "text-app-muted hover:bg-app-surface-hover hover:text-app-text"
-                        }`}
-                      >
-                        Progression view
-                      </button>
-                    </div>
-                  </div>
-
-                  {renderPickerSide("left")}
-
-                  {renderPickerSide("right")}
-
-                  {viewMode !== "progression" && (
-                    <button
-                      type="button"
-                      onClick={() => setShowNotes((current: boolean) => !current)}
-                      className={`min-h-[44px] px-4 py-2 rounded-full border text-sm font-semibold transition app-focus-ring ${
-                        showNotes
-                          ? "bg-app-accent text-white border-app-accent"
-                          : "bg-app-surface text-app-muted border-app-border hover:bg-app-surface-hover hover:text-app-text"
-                      }`}
-                    >
-                      Notes aan/uit
-                    </button>
-                  )}
-                </div>
-
-                {renderDayFilterButtons()}
-                {renderExerciseFilterButtons()}
-              </div>
-
-              {viewMode === "all" ? (
-                renderAllData()
-              ) : viewMode === "progression" ? (
-                renderProgressionView()
-              ) : (
-                <div
-                  className={`grid grid-cols-1 gap-5 items-start md:grid-cols-2 md:overflow-hidden ${
-                    embeddedInChat
-                      ? "md:h-[calc(100vh-220px)] md:min-h-[360px]"
-                      : "md:h-[calc(100vh-300px)] md:min-h-[520px]"
-                  }`}
-                >
-                  <div className="min-w-0 rounded-2xl md:h-full md:overflow-y-auto md:overflow-x-hidden md:pr-2">
-                    {selectedLeftWeek ? renderWeekCard(selectedLeftWeek) : null}
-                  </div>
-
-                  <div className="min-w-0 rounded-2xl md:h-full md:overflow-y-auto md:overflow-x-hidden md:pr-2">
-                    {selectedRightWeek ? renderWeekCard(selectedRightWeek) : null}
-                  </div>
-                </div>
-              )}
-            </>
-          )}
+          {!loading && !errorMessage && outlineBlocks.length > 0
+            ? renderAllData()
+            : null}
         </section>
       {!compactShell && <AppSidebar />}
     </div>

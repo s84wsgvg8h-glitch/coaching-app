@@ -1,138 +1,109 @@
 "use client";
 
-import StatisticsChartPicker from "@/components/statistics/StatisticsChartPicker";
-import {
-  CHART_BLOCK_FILTER_OPTIONS,
-  type BlockMeta,
-  type StatisticsPeriodFilter,
-} from "@/lib/statisticsChartFilters";
-import { formatOverviewPeriodLabel } from "@/lib/statisticsOverview";
-import type { StatisticsChartInstance } from "@/lib/statisticsChartInstances";
-
+import { useLayoutEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { ChevronDown } from "lucide-react";
 type StatsFilterBarProps = {
   athleteOptions: Array<{ id: string; name: string }>;
   selectedAthleteId: string;
   onAthleteChange: (athleteId: string) => void;
-  period: StatisticsPeriodFilter;
-  onPeriodChange: (period: StatisticsPeriodFilter) => void;
-  blockMetas: BlockMeta[];
-  chartInstances: StatisticsChartInstance[];
-  exerciseNames: string[];
-  accessoryExerciseNames: string[];
-  onAddChart: (instance: StatisticsChartInstance) => void;
-  compact?: boolean;
+  /** Centered athlete picker only (no label). */
+  athleteOnly?: boolean;
 };
+
+/** Content-sized topbar select (~14–16rem); custom chevron inset from the right edge. */
+const ATHLETE_SELECT_CLASS =
+  "app-focus-ring min-h-11 w-auto max-w-[16rem] min-w-[7rem] appearance-none truncate rounded-xl border border-app-border bg-app-surface py-2 pl-3 pr-10 text-base text-app-text outline-none md:text-sm";
+
+function resolveTopbarCenterSlot(): HTMLElement | null {
+  const slots = document.querySelectorAll<HTMLElement>("[data-shell-topbar-center]");
+  if (slots.length === 0) {
+    return document.getElementById("shell-topbar-center");
+  }
+
+  // Prefer a visible slot (desktop vs mobile chrome).
+  for (const slot of slots) {
+    if (slot.getClientRects().length > 0) return slot;
+  }
+
+  return slots[0] ?? null;
+}
+
+function AthleteTopbarSelect({
+  athleteOptions,
+  selectedAthleteId,
+  onAthleteChange,
+}: {
+  athleteOptions: Array<{ id: string; name: string }>;
+  selectedAthleteId: string;
+  onAthleteChange: (athleteId: string) => void;
+}) {
+  return (
+    <div className="relative inline-block max-w-[16rem]">
+      <select
+        value={selectedAthleteId}
+        onChange={(event) => onAthleteChange(event.target.value)}
+        aria-label="Atleet"
+        className={ATHLETE_SELECT_CLASS}
+      >
+        {athleteOptions.map((athlete) => (
+          <option key={athlete.id} value={athlete.id}>
+            {athlete.name}
+          </option>
+        ))}
+      </select>
+      <ChevronDown
+        className="pointer-events-none absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 text-app-muted"
+        aria-hidden="true"
+      />
+    </div>
+  );
+}
 
 export default function StatsFilterBar({
   athleteOptions,
   selectedAthleteId,
   onAthleteChange,
-  period,
-  onPeriodChange,
-  blockMetas,
-  chartInstances,
-  exerciseNames,
-  accessoryExerciseNames,
-  onAddChart,
-  compact = false,
+  athleteOnly = false,
 }: StatsFilterBarProps) {
-  if (compact) {
+  const [topbarCenter, setTopbarCenter] = useState<HTMLElement | null>(null);
+  const [slotReady, setSlotReady] = useState(!athleteOnly);
+
+  useLayoutEffect(() => {
+    if (!athleteOnly) return;
+
+    const syncSlot = () => {
+      setTopbarCenter(resolveTopbarCenterSlot());
+      setSlotReady(true);
+    };
+
+    syncSlot();
+
+    // Re-resolve after layout/breakpoint changes (mobile ↔ desktop chrome).
+    window.addEventListener("resize", syncSlot);
+    return () => window.removeEventListener("resize", syncSlot);
+  }, [athleteOnly]);
+
+  if (athleteOnly) {
+    if (athleteOptions.length === 0 || !slotReady) return null;
+
+    const select = (
+      <AthleteTopbarSelect
+        athleteOptions={athleteOptions}
+        selectedAthleteId={selectedAthleteId}
+        onAthleteChange={onAthleteChange}
+      />
+    );
+
+    if (topbarCenter) {
+      return createPortal(select, topbarCenter);
+    }
+
+    // Fallback when topbar slot is missing (e.g. non-shell layout).
     return (
-      <div className="grid w-full grid-cols-1 gap-2 min-[400px]:grid-cols-2 sm:flex sm:w-auto sm:flex-wrap sm:items-end sm:justify-end sm:gap-3">
-        <div className="min-w-0 sm:min-w-[160px]">
-          <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-app-subtle">
-            Atleet
-          </p>
-          <select
-            value={selectedAthleteId}
-            onChange={(event) => onAthleteChange(event.target.value)}
-            className="app-focus-ring min-h-11 w-full rounded-xl border border-app-border bg-app-surface px-3 py-2 text-base text-app-text outline-none md:text-sm"
-          >
-            {athleteOptions.map((athlete) => (
-              <option key={athlete.id} value={athlete.id}>
-                {athlete.name}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="min-w-0 sm:min-w-[160px]">
-          <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-app-subtle">
-            Periode
-          </p>
-          <select
-            value={period.preset}
-            onChange={(event) =>
-              onPeriodChange({
-                ...period,
-                preset: event.target.value as StatisticsPeriodFilter["preset"],
-              })
-            }
-            className="app-focus-ring min-h-11 w-full rounded-xl border border-app-border bg-app-surface px-3 py-2 text-base text-app-text outline-none md:text-sm"
-          >
-            {CHART_BLOCK_FILTER_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.value === period.preset
-                  ? formatOverviewPeriodLabel(period, blockMetas)
-                  : option.label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {period.preset === "custom" ? (
-          <>
-            <div className="min-w-0 sm:min-w-[140px]">
-              <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-app-subtle">
-                Van block
-              </p>
-              <select
-                value={period.fromBlockId || ""}
-                onChange={(event) =>
-                  onPeriodChange({ ...period, fromBlockId: event.target.value })
-                }
-                className="app-focus-ring min-h-11 w-full rounded-xl border border-app-border bg-app-surface px-3 py-2 text-base text-app-text outline-none md:text-sm"
-              >
-                {blockMetas.map((block) => (
-                  <option key={block.blockId} value={block.blockId}>
-                    {block.blockTitle}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="min-w-0 sm:min-w-[140px]">
-              <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-app-subtle">
-                Tot block
-              </p>
-              <select
-                value={period.toBlockId || ""}
-                onChange={(event) =>
-                  onPeriodChange({ ...period, toBlockId: event.target.value })
-                }
-                className="app-focus-ring min-h-11 w-full rounded-xl border border-app-border bg-app-surface px-3 py-2 text-base text-app-text outline-none md:text-sm"
-              >
-                {blockMetas.map((block) => (
-                  <option key={block.blockId} value={block.blockId}>
-                    {block.blockTitle}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </>
-        ) : null}
-      </div>
+      <div className="mb-4 flex w-full justify-center px-1">{select}</div>
     );
   }
 
-  return (
-    <div className="mb-4 flex justify-end">
-      <StatisticsChartPicker
-        instances={chartInstances}
-        exerciseNames={exerciseNames}
-        accessoryExerciseNames={accessoryExerciseNames}
-        onAdd={onAddChart}
-        inline
-      />
-    </div>
-  );
+  return null;
 }

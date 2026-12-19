@@ -129,7 +129,7 @@ export function getLogicalBackRoute(ctx: LogicalBackContext): string {
   }
 
   if (pathname === "/wedstrijd-checklist") {
-    return coach ? "/wedstrijd-kalender" : "/meet-week";
+    return coach ? "/vereniging" : "/meet-week";
   }
 
   if (pathname === "/settings/competition-checklist") {
@@ -153,20 +153,18 @@ export function getLogicalBackRoute(ctx: LogicalBackContext): string {
   }
 
   const dashboardChildren = new Set([
-    "/agenda",
     "/planning",
     "/betalingen",
     "/coach/subscriptions",
     "/organisatie",
+    "/vereniging",
     "/merch",
     "/limitless-data",
-    "/leaderboard",
     "/oefeningenbibliotheek",
     "/todo",
     "/invulscore",
     "/doelen",
     "/meet-week",
-    "/wedstrijd-kalender",
     "/rpe-tabel",
   ]);
 
@@ -186,7 +184,7 @@ export function getLogicalBackLabel(href: string): string {
   if (href === "/data") return "Data";
   if (href === "/kennisbank") return "Kennisbank";
   if (href === "/meet-week") return "Meet-week";
-  if (href === "/wedstrijd-kalender") return "Wedstrijdkalender";
+  if (href === "/vereniging") return "Vereniging";
   if (href === "/profile") return "Profiel";
   if (href === "/admin") return "Admin";
   if (href === "/login") return "Inloggen";

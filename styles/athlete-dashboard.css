@@ -36,6 +36,7 @@
     display: flex;
     width: 100%;
     min-height: 0;
+    height: 100%;
     flex: 1 1 auto;
     flex-direction: column;
   }
@@ -43,6 +44,7 @@
   .app-shell--athlete-dashboard-mobile .app-page-content--athlete-dashboard-mobile {
     display: flex;
     min-height: 0;
+    height: 100%;
     flex: 1 1 auto !important;
     flex-direction: column;
     padding-bottom: 0 !important;
@@ -53,6 +55,8 @@
     .mobile-page-shell__body--scroll {
     display: flex;
     flex-direction: column;
+    min-height: 0;
+    height: 100%;
     padding-bottom: 0 !important;
     scroll-padding-bottom: var(--mobile-content-bottom-reserve);
   }
@@ -60,11 +64,10 @@
   .athlete-dashboard--mobile-fit {
     display: flex;
     width: 100%;
-    min-height: calc(
-      100dvh - env(safe-area-inset-top, 0px) - 3.5rem - var(--mobile-nav-total-height) -
-        var(--athlete-dashboard-widget-gap)
-    );
+    min-height: 0;
+    flex: 1 1 auto;
     flex-direction: column;
+    height: 100%;
     padding-bottom: 0;
     background: transparent;
     box-sizing: border-box;
@@ -75,6 +78,7 @@
     min-height: 0;
     flex: 1 1 auto;
     flex-direction: column;
+    height: 100%;
     gap: var(--athlete-dashboard-widget-gap);
   }
 
@@ -83,8 +87,101 @@
     min-height: 0;
     flex: 1 1 auto;
     flex-direction: column;
+    height: 100%;
     gap: var(--athlete-dashboard-widget-gap);
     padding-bottom: 0;
+  }
+
+  /* Full content strip above bottom nav.
+     Flex column (not absolute bottom:0): athlete dashboard zeroes body
+     padding-bottom, so absolute bottom docks land UNDER the fixed tab bar. */
+  .athlete-dashboard-mobile-stage {
+    position: relative;
+    display: flex;
+    min-height: 0;
+    flex: 1 1 auto;
+    flex-direction: column;
+    width: 100%;
+    padding-bottom: var(--mobile-content-bottom-reserve);
+    box-sizing: border-box;
+  }
+
+  .athlete-dashboard-mobile-hero {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    min-height: 0;
+    flex: 1 1 auto;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    width: 100%;
+    padding: 8px 0 12px;
+    pointer-events: none;
+  }
+
+  .athlete-dashboard-mobile-hero > * {
+    pointer-events: auto;
+  }
+
+  .athlete-dashboard-mobile-hero-actions {
+    display: flex;
+    width: min(100%, 22rem);
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+  }
+
+  .athlete-dashboard-mobile-hero .athlete-dashboard-bento-cta {
+    width: 100%;
+  }
+
+  /* Flush CTA to the shared hero-actions column (undo 85% + auto margins). */
+  .athlete-dashboard-mobile-hero
+    .athlete-dashboard-bento-cta:has(.athlete-dashboard-hero-action--standalone) {
+    justify-content: stretch;
+  }
+
+  .athlete-dashboard-mobile-hero
+    .athlete-dashboard-bento-cta
+    .athlete-dashboard-hero-action--standalone {
+    width: 100%;
+    max-width: none;
+    margin-left: 0;
+    margin-right: 0;
+  }
+
+  .athlete-dashboard-mobile-hero .athlete-dashboard-bento-metrics--under-hero {
+    width: min(40%, 8.5rem);
+    align-self: flex-start;
+    margin: 2px 0 0;
+    padding: 0;
+  }
+
+  .athlete-dashboard-mobile-hero
+    .athlete-dashboard-bento-metrics--under-hero.athlete-dashboard-bento-metrics--bw-only {
+    display: block;
+    grid-template-columns: none;
+  }
+
+  .athlete-dashboard-mobile-hero
+    .athlete-dashboard-bento-metrics--under-hero
+    > .athlete-dashboard-card--bw {
+    grid-column: auto;
+    width: 100%;
+    margin: 0;
+  }
+
+  .athlete-dashboard-mobile-greeting {
+    margin: 0;
+    max-width: 100%;
+    text-align: center;
+    font-size: clamp(1.35rem, 5.5vw, 1.75rem);
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    line-height: 1.2;
+    color: var(--app-text);
   }
 
   .athlete-dashboard--mobile-fit .athlete-dashboard-bento {
@@ -95,10 +192,17 @@
     overflow: visible;
   }
 
-  .athlete-dashboard-bento-cta > * {
+  .athlete-dashboard-bento-cta > *:not(.athlete-dashboard-hero-action--standalone) {
     height: var(--athlete-dashboard-hero-height);
     min-height: var(--athlete-dashboard-hero-height);
     max-height: var(--athlete-dashboard-hero-height);
+  }
+
+  .athlete-dashboard-bento-cta:has(.athlete-dashboard-hero-action--standalone) {
+    display: flex;
+    width: 100%;
+    justify-content: center;
+    align-items: center;
   }
 
   .athlete-dashboard-bento-chat > * {
@@ -232,6 +336,33 @@
     font-weight: 600;
     color: #ffffff;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  }
+
+  .athlete-dashboard-bento-cta .athlete-dashboard-hero-action--standalone,
+  .athlete-dashboard-hero-action--standalone {
+    display: inline-flex;
+    box-sizing: border-box;
+    width: min(85%, 22rem);
+    max-width: min(85%, 22rem);
+    height: 56px;
+    min-height: 56px;
+    max-height: 56px;
+    margin-left: auto;
+    margin-right: auto;
+    padding: 0 16px;
+    font-size: 15px;
+    line-height: 1.2;
+    text-decoration: none;
+    box-shadow:
+      0 0 0 1px rgba(var(--app-accent-rgb), 0.35),
+      0 8px 24px rgba(var(--app-accent-rgb), 0.22),
+      inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  }
+
+  .athlete-dashboard-hero-action--standalone:active:not(
+      .athlete-dashboard-hero-card--disabled
+    ) {
+    transform: scale(0.99);
   }
 
   .athlete-dashboard-hero-card--training .athlete-dashboard-hero-card-header {
@@ -446,13 +577,55 @@
     display: none;
   }
 
-  .athlete-dashboard--mobile-fit .athlete-dashboard-quicklinks--mobile {
-    position: static;
-    z-index: 1;
+  .athlete-dashboard-stats-dock {
+    position: relative;
+    z-index: 5;
+    display: flex;
+    width: 100%;
+    justify-content: center;
     flex-shrink: 0;
-    margin-top: 0;
-    margin-bottom: 0;
-    padding: 0;
+    margin: 0;
+    padding: 4px 16px 8px;
+    box-sizing: border-box;
+    pointer-events: none;
+  }
+
+  .athlete-dashboard-stats-btn {
+    pointer-events: auto;
+    display: inline-flex;
+    box-sizing: border-box;
+    width: auto;
+    min-width: 44px;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9999px;
+    border: 1px solid rgba(var(--app-accent-rgb), 0.35);
+    background:
+      linear-gradient(
+        180deg,
+        rgba(var(--app-accent-rgb), 0.14) 0%,
+        rgba(var(--app-accent-rgb), 0.05) 100%
+      ),
+      var(--athlete-panel-surface);
+    padding: 10px 18px;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+    color: var(--app-text);
+    text-decoration: none;
+    box-shadow:
+      0 0 0 1px rgba(var(--app-accent-rgb), 0.12),
+      inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    transition:
+      border-color 0.2s ease,
+      background-color 0.2s ease,
+      transform 0.15s ease;
+  }
+
+  .athlete-dashboard-stats-btn:active {
+    transform: scale(0.98);
   }
 
   .athlete-dashboard--mobile-fit .athlete-dashboard-mobile-primary .athlete-dashboard-bento-todos {
@@ -775,10 +948,17 @@
   }
 
   .athlete-dashboard--mobile-fit .athlete-dashboard-bento-metrics .athlete-dashboard-card {
-    padding: 16px;
-    min-height: 118px;
+    padding: 12px 14px;
+    min-height: 0;
     display: flex;
     flex-direction: column;
+  }
+
+  .athlete-dashboard--mobile-fit
+    .athlete-dashboard-bento-metrics--bw-only
+    .athlete-dashboard-card--bw {
+    min-height: 96px;
+    max-width: none;
   }
 
   .athlete-dashboard--mobile-fit .athlete-dashboard-bento-metrics .athlete-dashboard-card--fill
@@ -834,13 +1014,24 @@
   .athlete-dashboard--mobile-fit
     .athlete-dashboard-card--bw
     .athlete-dashboard-bw-input-shell--mobile-narrow {
-    width: min(54%, 5.5rem);
+    width: min(92%, 100%);
     flex: none;
     margin-inline: auto;
   }
 
   .athlete-dashboard--mobile-fit .athlete-dashboard-bento-metrics .athlete-dashboard-fill-value {
     font-size: clamp(1.35rem, 5.5vw, 2rem);
+  }
+
+  .athlete-dashboard--mobile-fit .athlete-dashboard-mobile-hero .athlete-dashboard-mobile-hero-actions {
+    flex-shrink: 0;
+  }
+
+  .athlete-dashboard--mobile-fit .athlete-dashboard-mobile-hero .athlete-dashboard-bento-cta {
+    flex-shrink: 0;
+    width: 100%;
+    overflow: visible;
+    border-radius: 0;
   }
 
   .athlete-dashboard--mobile-fit .athlete-dashboard-bento-cta {
@@ -884,19 +1075,19 @@
     justify-content: center;
     width: auto;
     min-width: 0;
-    height: 36px;
-    min-height: 36px;
-    max-height: 36px;
+    height: 44px;
+    min-height: 44px;
+    max-height: 44px;
     padding: 0;
-    border-radius: 12px;
+    border-radius: 14px;
     border: 1px solid var(--athlete-panel-border);
     background: var(--athlete-panel-surface);
     box-shadow: var(--athlete-panel-shadow);
   }
 
   .athlete-dashboard--mobile-fit .athlete-dashboard-quicknav-icon {
-    height: 16px;
-    width: 16px;
+    height: 18px;
+    width: 18px;
     flex-shrink: 0;
     color: var(--athlete-panel-accent);
   }
@@ -987,6 +1178,13 @@
 
   .athlete-dashboard--mobile-fit .athlete-dashboard-card--bw .athlete-dashboard-bw-value-input {
     font-size: 14px;
+    text-align: center;
+  }
+
+  .athlete-dashboard--mobile-fit
+    .athlete-dashboard-card--bw
+    .athlete-dashboard-bw-value-input::placeholder {
+    text-align: center;
   }
 
   .athlete-dashboard--mobile-fit .athlete-dashboard-log-btn--compact {
@@ -1254,6 +1452,17 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+}
+
+.athlete-dashboard-bento-metrics--bw-only {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.athlete-dashboard-bento-metrics--bw-only > .athlete-dashboard-card--bw {
+  grid-column: 1;
+  min-height: 0;
 }
 
 .athlete-dashboard-bento-metrics .athlete-dashboard-card {

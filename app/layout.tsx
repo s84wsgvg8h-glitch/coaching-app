@@ -13,6 +13,7 @@ import { ThemeProvider } from "@/components/ThemeProvider";
 import { LocaleProvider } from "@/components/LocaleProvider";
 import AnalyticsProvider from "@/components/AnalyticsProvider";
 import SkipToContent from "@/components/ui/SkipToContent";
+import AthleteCoachFormPrompt from "@/components/forms/AthleteCoachFormPrompt";
 import { THEME_STORAGE_KEY } from "@/lib/theme";
 import { LOCALE_STORAGE_KEY, DEFAULT_LOCALE } from "@/lib/locale";
 import "./globals.css";
@@ -92,7 +93,10 @@ export default function RootLayout({
                   <ConfirmProvider>
                     <KeyboardViewportProvider>
                       <PendingApprovalGate>
-                        <IntakeGate>{children}</IntakeGate>
+                        <IntakeGate>
+                          {children}
+                          <AthleteCoachFormPrompt />
+                        </IntakeGate>
                       </PendingApprovalGate>
                     </KeyboardViewportProvider>
                   </ConfirmProvider>

@@ -27,7 +27,7 @@ const config: CapacitorConfig = {
   plugins: {
     SplashScreen: {
       launchAutoHide: false,
-      backgroundColor: "#09090b",
+      backgroundColor: "#000000",
       showSpinner: false,
     },
     StatusBar: {

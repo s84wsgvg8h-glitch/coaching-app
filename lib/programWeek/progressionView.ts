@@ -4,6 +4,7 @@ import {
   getIntensityInputDisplay,
   getLoadKgInputDisplay,
 } from "@/lib/programWeek/intensityInput";
+import { daySlotKey } from "@/lib/programWeek/applyExerciseAcrossBlock";
 import type {
   AthleteExerciseSet,
   ProgramDay,
@@ -560,6 +561,11 @@ export function buildCoachProgressionRows(
       const exercises = [...(snapshot.exercisesByDay[day.id] || [])].sort(
         (a, b) => (a.exercise_number || 0) - (b.exercise_number || 0),
       );
+      // Count repeats of the same name+prescription on this weekday/day slot
+      // within one week. Do NOT use absolute exercise_number in the row key —
+      // that splits the same Saturday lift across weeks when order differs.
+      const occurrenceByIdentity = new Map<string, number>();
+      const daySlot = daySlotKey(day);
 
       exercises.forEach((exercise, exerciseIndex) => {
         const baseName = exercise.name || "Oefening";
@@ -569,24 +575,21 @@ export function buildCoachProgressionRows(
         const dayShort = getDayShortName(day.title, day.day_number);
         const exerciseNumber = exercise.exercise_number || exerciseIndex + 1;
         const prescription = getCoachPrescription(exercise);
+        const prescriptionKey = prescription.toLowerCase();
+        const identity = exercise.block_slot_key
+          ? `slot:${exercise.block_slot_key}`
+          : `name:${cleanName}__${prescriptionKey}`;
+        const occurrence = occurrenceByIdentity.get(identity) || 0;
+        occurrenceByIdentity.set(identity, occurrence + 1);
+
         /*
-          Key includes exercise_number so multiple rows on the same day with the
-          same prescription (e.g. three 1x2 bench sets with different intensity)
-          stay separate — matching the raw program layout.
-          When block_slot_key is set, use it so athlete variation renames stay grouped.
+          Align across weeks by weekday/day-slot + identity + occurrence.
+          Example: first "Paused deadlift 3x3" on Zaterdag in every week
+          shares one row, even if it is exercise #3 in week 1 and #5 in week 2.
+          A second identical name+prescription on the same day stays separate.
+          block_slot_key still groups athlete variation renames.
         */
-        const key = exercise.block_slot_key
-          ? [
-              exercise.block_slot_key,
-              String(day.day_number),
-              String(exerciseNumber),
-            ].join("__")
-          : [
-              cleanName,
-              day.day_number,
-              prescription.toLowerCase(),
-              String(exerciseNumber),
-            ].join("__");
+        const key = [daySlot, identity, String(occurrence)].join("__");
 
         if (!rowMap.has(key)) {
           rowMap.set(key, {
@@ -634,7 +637,7 @@ export function getProgressionExerciseColorClass(exerciseName: string) {
 export function patchProgressionSnapshotExercise(
   snapshot: BlockProgressionSnapshot,
   exerciseId: string,
-  updates: Partial<Pick<ProgramExercise, "load" | "reps" | "rpe">>,
+  updates: Partial<ProgramExercise>,
 ): BlockProgressionSnapshot {
   let changed = false;
   const nextExercisesByDay: Record<string, ProgramExercise[]> = {};
@@ -649,6 +652,297 @@ export function patchProgressionSnapshotExercise(
 
   if (!changed) return snapshot;
   return { ...snapshot, exercisesByDay: nextExercisesByDay };
+}
+
+export function patchProgressionSnapshotExercises(
+  snapshot: BlockProgressionSnapshot,
+  patches: Array<{
+    exerciseId: string;
+    updates: Partial<ProgramExercise>;
+  }>,
+): BlockProgressionSnapshot {
+  let next = snapshot;
+  for (const patch of patches) {
+    next = patchProgressionSnapshotExercise(
+      next,
+      patch.exerciseId,
+      patch.updates,
+    );
+  }
+  return next;
+}
+
+export function isProgressionCellBlank(text: string | null | undefined) {
+  const trimmed = (text || "").trim();
+  return !trimmed || trimmed === "-" || trimmed === "—";
+}
+
+/**
+ * Normalize a seed/edit value for autofill apply.
+ * Display strings like "rpe 10" become "10" so intensity parsing works.
+ */
+export function normalizeProgressionAutofillSeedText(
+  text: string | null | undefined,
+): string {
+  let trimmed = (text || "").trim();
+  if (isProgressionCellBlank(trimmed)) return "";
+  trimmed = trimmed.replace(/^rpe\s+/i, "").trim();
+  if (isProgressionCellBlank(trimmed)) return "";
+  return trimmed;
+}
+
+/**
+ * Single-field-aware cell text for ⌘D. Avoids multi-field edit strings
+ * (e.g. "10 10" from reps+rpe) when only Intensity/Load/Reps is shown.
+ */
+export function getCoachProgressionAutofillCellText(
+  exercise: ProgramExercise | null | undefined,
+  display: ProgressionCellDisplay = DEFAULT_PROGRESSION_CELL_DISPLAY,
+): string {
+  if (!exercise) return "";
+
+  const { showLoad, showReps, showRpe } = display;
+  const activeCount = [showLoad, showReps, showRpe].filter(Boolean).length;
+
+  if (activeCount === 1) {
+    if (showLoad) {
+      return normalizeProgressionAutofillSeedText(rawLoadForEdit(exercise));
+    }
+    if (showReps) {
+      return normalizeProgressionAutofillSeedText(
+        (exercise.reps || "").trim(),
+      );
+    }
+    return normalizeProgressionAutofillSeedText(rawIntensityForEdit(exercise));
+  }
+
+  return normalizeProgressionAutofillSeedText(
+    formatCoachProgressionCellTextForEdit(exercise, display),
+  );
+}
+
+function parseAutofillNumericToken(text: string): {
+  value: number;
+  usesComma: boolean;
+  format: (value: number) => string;
+} | null {
+  const trimmed = text.trim();
+  if (isProgressionCellBlank(trimmed)) return null;
+
+  const match = trimmed.match(/^(.*?)(-?\d+(?:[.,]\d+)?)(.*)$/);
+  if (!match) return null;
+
+  const prefix = match[1] ?? "";
+  const numRaw = match[2] ?? "";
+  const suffix = match[3] ?? "";
+  if (!numRaw) return null;
+
+  // Reject when prefix/suffix still contain digits — ambiguous multi-number cells.
+  if (/\d/.test(prefix) || /\d/.test(suffix)) return null;
+
+  const value = Number(numRaw.replace(",", "."));
+  if (!Number.isFinite(value)) return null;
+
+  const usesComma = numRaw.includes(",");
+  return {
+    value,
+    usesComma,
+    format: (nextValue: number) => {
+      const absolute = Math.abs(nextValue);
+      const rounded = Math.round(absolute * 1000) / 1000;
+      let numText: string;
+      if (Number.isInteger(rounded)) {
+        numText = String(rounded);
+      } else if (usesComma) {
+        numText = String(rounded).replace(".", ",");
+      } else {
+        numText = String(rounded);
+      }
+      if (nextValue < 0) numText = `-${numText}`;
+      return `${prefix}${numText}${suffix}`;
+    },
+  };
+}
+
+/**
+ * Contiguous filled run immediately left of `startIndex` (exclusive),
+ * returned left→right (closest-to-start is last).
+ */
+export function collectAdjacentFilledRunBefore(
+  rowTexts: string[],
+  startIndex: number,
+): string[] {
+  const run: string[] = [];
+  for (let index = startIndex - 1; index >= 0; index -= 1) {
+    const text = (rowTexts[index] || "").trim();
+    if (isProgressionCellBlank(text)) break;
+    run.unshift(text);
+  }
+  return run;
+}
+
+/**
+ * Contiguous filled run immediately right of `endIndex` (exclusive),
+ * returned left→right (closest-to-end is first).
+ */
+export function collectAdjacentFilledRunAfter(
+  rowTexts: string[],
+  endIndex: number,
+): string[] {
+  const run: string[] = [];
+  for (let index = endIndex + 1; index < rowTexts.length; index += 1) {
+    const text = (rowTexts[index] || "").trim();
+    if (isProgressionCellBlank(text)) break;
+    run.push(text);
+  }
+  return run;
+}
+
+function autofillFromFilledSelection(editTexts: string[]): string[] | null {
+  const filled = editTexts
+    .map((text, index) => ({ index, text: text.trim() }))
+    .filter((item) => !isProgressionCellBlank(item.text));
+
+  if (filled.length === 0) return null;
+
+  if (filled.length === 1) {
+    const value = filled[0].text;
+    return editTexts.map(() => value);
+  }
+
+  const uniqueValues = new Set(filled.map((item) => item.text));
+  if (uniqueValues.size === 1) {
+    const value = filled[0].text;
+    const next = editTexts.map((text) =>
+      isProgressionCellBlank(text) ? value : text,
+    );
+    return next.some((text, index) => text !== editTexts[index]) ? next : null;
+  }
+
+  const points = filled.map((item) => {
+    const token = parseAutofillNumericToken(item.text);
+    if (!token) return null;
+    return {
+      index: item.index,
+      value: token.value,
+      usesComma: token.usesComma,
+      format: token.format,
+    };
+  });
+
+  if (points.some((point) => point === null)) return null;
+
+  const ordered = (
+    points as Array<{
+      index: number;
+      value: number;
+      usesComma: boolean;
+      format: (value: number) => string;
+    }>
+  ).sort((a, b) => a.index - b.index);
+
+  if (ordered.length < 2) return null;
+
+  const deltas: number[] = [];
+  for (let i = 1; i < ordered.length; i += 1) {
+    const indexDelta = ordered[i].index - ordered[i - 1].index;
+    if (indexDelta <= 0) return null;
+    deltas.push((ordered[i].value - ordered[i - 1].value) / indexDelta);
+  }
+
+  const step = deltas[0];
+  const epsilon = 1e-6;
+  if (!deltas.every((delta) => Math.abs(delta - step) < epsilon)) {
+    return null;
+  }
+
+  const origin = ordered[0];
+  const formatter =
+    [...ordered].reverse().find((point) => point.usesComma)?.format ??
+    ordered[ordered.length - 1].format;
+
+  const next = editTexts.map((text, index) => {
+    if (!isProgressionCellBlank(text)) return text;
+    const value = origin.value + (index - origin.index) * step;
+    return formatter(value);
+  });
+
+  return next.some((text, index) => text !== editTexts[index]) ? next : null;
+}
+
+/**
+ * Build autofill edit texts for a selection (⌘D / Ctrl+D).
+ * - One filled cell in the selection → copy that value to every selected cell.
+ * - Multiple numeric cells with a constant per-index step → continue the
+ *   pattern into blank cells (e.g. 8, 8.5, -, - → 8, 8.5, 9, 9.5).
+ * - Selection all blank → use adjacent leading/trailing filled run as seed
+ *   (Excel-like fill from the cell left/right of the selection).
+ */
+export function buildCoachProgressionAutofillTexts(
+  editTexts: string[],
+  options?: {
+    leadingTexts?: string[];
+    trailingTexts?: string[];
+  },
+): string[] | null {
+  if (editTexts.length === 0) return null;
+
+  const normalized = editTexts.map((text) =>
+    normalizeProgressionAutofillSeedText(text),
+  );
+  const leading = (options?.leadingTexts ?? [])
+    .map((text) => normalizeProgressionAutofillSeedText(text))
+    .filter((text) => !isProgressionCellBlank(text));
+  const trailing = (options?.trailingTexts ?? [])
+    .map((text) => normalizeProgressionAutofillSeedText(text))
+    .filter((text) => !isProgressionCellBlank(text));
+
+  const selectionHasFilled = normalized.some(
+    (text) => !isProgressionCellBlank(text),
+  );
+  if (selectionHasFilled) {
+    return autofillFromFilledSelection(normalized);
+  }
+
+  if (leading.length > 0) {
+    const extended = [...leading, ...normalized];
+    const filled = autofillFromFilledSelection(extended);
+    if (!filled) return null;
+    return filled.slice(leading.length);
+  }
+
+  if (trailing.length > 0) {
+    const extended = [...normalized, ...trailing];
+    const filled = autofillFromFilledSelection(extended);
+    if (!filled) return null;
+    return filled.slice(0, normalized.length);
+  }
+
+  return null;
+}
+
+/**
+ * Autofill a week-range selection within one row of edit texts.
+ * `selectionStart`/`selectionEnd` are inclusive week indices.
+ */
+export function buildCoachProgressionRowAutofillTexts(
+  rowEditTexts: string[],
+  selectionStart: number,
+  selectionEnd: number,
+): string[] | null {
+  if (
+    selectionStart < 0 ||
+    selectionEnd < selectionStart ||
+    selectionEnd >= rowEditTexts.length
+  ) {
+    return null;
+  }
+
+  const selected = rowEditTexts.slice(selectionStart, selectionEnd + 1);
+  return buildCoachProgressionAutofillTexts(selected, {
+    leadingTexts: collectAdjacentFilledRunBefore(rowEditTexts, selectionStart),
+    trailingTexts: collectAdjacentFilledRunAfter(rowEditTexts, selectionEnd),
+  });
 }
 
 export async function fetchBlockProgressionSnapshot(

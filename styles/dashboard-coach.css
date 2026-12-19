@@ -182,6 +182,8 @@
   display: flex;
   align-items: center;
   gap: 0.55rem;
+  min-width: 0;
+  overflow: hidden;
   margin-bottom: 1rem;
   padding: 0.15rem 0.5rem 0.65rem;
   font-size: 13px;
@@ -211,6 +213,19 @@
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
+  min-width: 0;
+  overflow-x: hidden;
+}
+
+.coach-app-sidebar-subnav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  margin: 0.05rem 0 0.2rem;
+  min-width: 0;
+  overflow-x: hidden;
+  padding: 0;
+  list-style: none;
 }
 
 .dashboard-coach-sidebar-link,
@@ -312,6 +327,39 @@
   font-size: 11px;
   font-weight: 700;
   color: var(--app-accent);
+}
+
+.coach-app-sidebar-link--child {
+  min-height: 44px;
+  padding-left: 2rem;
+}
+
+.coach-app-sidebar-link.has-active-child:not(.is-active) {
+  color: var(--app-text);
+}
+
+@media (min-width: 1024px) {
+  .coach-app-sidebar--pinned .coach-app-sidebar-link--child {
+    min-height: 44px;
+    padding-left: 1.85rem;
+    font-size: 12px;
+  }
+}
+
+html.dark .premium-coach-ui .coach-app-sidebar-link.coach-app-sidebar-link--child,
+html:not(.dark) .premium-coach-ui .coach-app-sidebar-link.coach-app-sidebar-link--child {
+  min-height: 44px;
+  padding-left: 1.85rem;
+}
+
+html.dark .premium-coach-ui .coach-app-sidebar-link.has-active-child:not(.is-active) {
+  color: var(--app-text);
+  background: rgba(255, 255, 255, 0.035);
+}
+
+html:not(.dark) .premium-coach-ui .coach-app-sidebar-link.has-active-child:not(.is-active) {
+  color: #111827;
+  background: rgba(15, 23, 42, 0.04);
 }
 
 /* KPI row — rectangular cards, 3-up on desktop */
@@ -930,12 +978,21 @@
     align-self: stretch;
   }
 
-  .dashboard-next-week-programs-widget {
+  .dashboard-next-week-programs-widget,
+  .dashboard-vereniging-todos-widget {
     width: 100%;
     min-width: 0;
     max-width: 100%;
     height: auto;
     padding: 0.85rem 0.95rem;
+  }
+
+  .dashboard-cockpit-left-todos {
+    display: flex;
+    width: 100%;
+    min-width: 0;
+    flex-direction: column;
+    gap: 0.75rem;
   }
 
   @media (min-width: 1024px) {
@@ -947,15 +1004,31 @@
       width: 16.5rem;
       max-width: 16.5rem;
     }
+
+    .dashboard-cockpit-left-todos {
+      position: absolute;
+      right: calc(100% + 1rem);
+      top: 0;
+      z-index: 5;
+      width: 16.5rem;
+      max-width: 16.5rem;
+    }
+
+    .dashboard-vereniging-todos-widget {
+      width: 100%;
+      max-width: 100%;
+    }
   }
 
-  .dashboard-next-week-programs-list {
+  .dashboard-next-week-programs-list,
+  .dashboard-vereniging-todos-list {
     margin-left: 0;
     padding-left: 0;
     list-style: none;
   }
 
-  .dashboard-next-week-programs-icon {
+  .dashboard-next-week-programs-icon,
+  .dashboard-vereniging-todos-icon {
     display: flex;
     height: 2rem;
     width: 2rem;
@@ -968,6 +1041,11 @@
     font-size: 0.875rem;
     font-weight: 700;
     line-height: 1;
+  }
+
+  .dashboard-vereniging-todos-icon {
+    background: rgba(248, 113, 113, 0.14);
+    color: #fca5a5;
   }
 
   .dashboard-cockpit-col--center .coach-dashboard-search-embedded .coach-mobile-dashboard-search-card {

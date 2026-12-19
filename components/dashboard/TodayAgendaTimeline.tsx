@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useCoachCalendarEvents } from "@/hooks/useCoachCalendarEvents";
 import {
@@ -164,12 +163,6 @@ export default function TodayAgendaTimeline({
             {formatAgendaDayHeading(now)}
           </h2>
         </div>
-        <Link
-          href="/agenda"
-          className="shrink-0 text-[11px] font-medium text-app-accent hover:underline"
-        >
-          Alle afspraken
-        </Link>
       </div>
 
       {allDayAppointments.length > 0 ? (

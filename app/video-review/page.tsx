@@ -10,6 +10,7 @@ import VideoReviewFeedbackComposer, {
   type FeedbackMediaItem,
 } from "@/components/video-review/VideoReviewFeedbackComposer";
 import { supabase } from "@/lib/supabaseClient";
+import { useAuth } from "@/components/AuthProvider";
 import { isCoachLikeRole } from "@/lib/authRoles";
 import {
   loadExerciseLibraryItems,
@@ -52,6 +53,7 @@ function parseFeedbackMedia(value: unknown): FeedbackMediaItem[] {
 function VideoReviewContent() {
   const searchParams = useSearchParams();
   const athleteFilter = searchParams.get("athlete");
+  const { userId: authUserId, role: authRole, loading: authLoading } = useAuth();
 
   const [loading, setLoading] = useState(true);
   const [coachId, setCoachId] = useState("");
@@ -63,38 +65,35 @@ function VideoReviewContent() {
 
   useEffect(() => {
     document.title = "Video review";
+  }, []);
 
-    async function init() {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+  useEffect(() => {
+    if (authLoading) return;
+    if (!authUserId) {
+      window.location.href = "/login";
+      return;
+    }
 
-      if (!user) {
-        window.location.href = "/login";
-        return;
-      }
+    if (!isCoachLikeRole(authRole)) {
+      window.location.href = "/dashboard";
+      return;
+    }
 
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", user.id)
-        .single();
+    let cancelled = false;
 
-      if (!isCoachLikeRole(profile?.role)) {
-        window.location.href = "/dashboard";
-        return;
-      }
-
-      setCoachId(user.id);
+    async function init(viewerId: string) {
+      setCoachId(viewerId);
 
       const [{ data, error }, library] = await Promise.all([
         supabase
           .from("video_reviews")
           .select("*")
-          .eq("coach_id", user.id)
+          .eq("coach_id", viewerId)
           .order("created_at", { ascending: false }),
         loadExerciseLibraryItems(false),
       ]);
+
+      if (cancelled) return;
 
       if (error) {
         alert(error.message);
@@ -104,15 +103,15 @@ function VideoReviewContent() {
 
       const rows = (data || []) as VideoReview[];
       const athleteIds = [...new Set(rows.map((row) => row.athlete_id))];
-      const { data: athletes } = await supabase
-        .from("profiles")
-        .select("id, full_name")
-        .in(
-          "id",
-          athleteIds.length > 0
-            ? athleteIds
-            : ["00000000-0000-0000-0000-000000000000"],
-        );
+      const { data: athletes } =
+        athleteIds.length > 0
+          ? await supabase
+              .from("profiles")
+              .select("id, full_name")
+              .in("id", athleteIds)
+          : { data: [] as Array<{ id: string; full_name: string | null }> };
+
+      if (cancelled) return;
 
       const nameMap = new Map(
         (athletes || []).map((athlete) => [
@@ -132,8 +131,11 @@ function VideoReviewContent() {
       setLoading(false);
     }
 
-    void init();
-  }, []);
+    void init(authUserId);
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, authRole, authUserId]);
 
   const filteredReviews = useMemo(() => {
     return reviews.filter((review) => {
@@ -295,6 +297,7 @@ function VideoReviewContent() {
                     <video
                       src={review.video_url}
                       controls
+                      preload="metadata"
                       className="mt-3 max-h-64 w-full rounded-xl bg-black"
                     />
                   )}
@@ -332,6 +335,7 @@ function VideoReviewContent() {
                                 key={`${item.url}-${index}`}
                                 src={item.url}
                                 controls
+                                preload="metadata"
                                 className="h-24 w-32 rounded-xl bg-black object-cover"
                               />
                             ),
@@ -350,6 +354,7 @@ function VideoReviewContent() {
                           <video
                             src={review.reference_video_url}
                             controls
+                            preload="metadata"
                             className="mt-2 max-h-48 w-full rounded-xl bg-black"
                           />
                         </div>

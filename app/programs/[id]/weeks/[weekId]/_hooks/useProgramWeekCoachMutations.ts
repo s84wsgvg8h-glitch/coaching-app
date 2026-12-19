@@ -17,6 +17,10 @@ import {
   type RawPasteTarget,
 } from "@/lib/programWeek/rawPasteApply";
 import {
+  diffExerciseFieldUpdates,
+  mergePendingExerciseFields,
+} from "@/lib/programWeek/pendingExercise";
+import {
   formatDate as formatDateValue,
   formatDateRangeLabel as formatDateRangeLabelValue,
   formatDutchDateWithFullMonth,
@@ -45,7 +49,10 @@ import {
   getPlannedNumber as getPlannedNumberValue,
 } from "@/lib/programWeek/exerciseDisplay";
 import { estimateE1rmFromSet, formatPrescriptionIntensity, parseSetNumber } from "@/lib/exercisePrescription";
-import { mergeAthleteSetRowsWithDefaults } from "@/lib/athleteSetDefaults";
+import {
+  applyAthleteSetDefaults,
+  mergeAthleteSetRowsWithDefaults,
+} from "@/lib/athleteSetDefaults";
 import type {
   AthleteExerciseSet,
   ProgramBlock,
@@ -195,16 +202,16 @@ export function useProgramWeekCoachMutations({
     if (!blockId || !isApplyAllWeeksActive(blockId)) return;
 
     try {
-      const updated = await applyExercisePatchAcrossBlock({
+      const result = await applyExercisePatchAcrossBlock({
         blockId,
         exerciseId,
         patch,
       });
-      if (updated > 0) {
+      if (result.updated > 0) {
         showAppToast(
-          updated === 1
+          result.updated === 1
             ? "Ook bijgewerkt in 1 andere week"
-            : `Ook bijgewerkt in ${updated} andere weken`,
+            : `Ook bijgewerkt in ${result.updated} andere weken`,
         );
       } else {
         showAppToast("Geen overeenkomende oefening in andere weken gevonden");
@@ -506,9 +513,43 @@ export function useProgramWeekCoachMutations({
           if (error) throw new Error(error);
 
           if (inserted) {
-            setExercisesByDay((current) =>
-              replacePendingExerciseId(current, op.tempId, inserted),
-            );
+            let pendingBeforeReplace: ProgramExercise | null = null;
+            setExercisesByDay((current) => {
+              for (const list of Object.values(current)) {
+                const match = (list || []).find(
+                  (exercise) => exercise.id === op.tempId,
+                );
+                if (match) {
+                  pendingBeforeReplace = match;
+                  break;
+                }
+              }
+              return replacePendingExerciseId(current, op.tempId, inserted);
+            });
+
+            // Local edits made while the row was still pending must be written
+            // to the real exercise, otherwise they only exist in UI state.
+            if (pendingBeforeReplace) {
+              const merged = mergePendingExerciseFields(
+                pendingBeforeReplace,
+                inserted,
+              );
+              const pendingUpdates = diffExerciseFieldUpdates(
+                inserted,
+                merged,
+              );
+              if (Object.keys(pendingUpdates).length > 0) {
+                await offlineUpdateProgramExercise(
+                  offlineCtx,
+                  inserted.id,
+                  pendingUpdates,
+                );
+                await propagateExercisePatch(
+                  inserted.id,
+                  pendingUpdates as Record<string, string | number | null>,
+                );
+              }
+            }
           }
         }
       });
@@ -576,7 +617,7 @@ export function useProgramWeekCoachMutations({
       | "superset_group"
       | "rest_seconds",
     value: string,
-  ) {
+  ): Promise<boolean> {
     let cleanValue: string | number | null =
       field === "name" ? normalizeExerciseName(value) : value.trim();
 
@@ -638,12 +679,13 @@ export function useProgramWeekCoachMutations({
       }
       setExercisesByDay(previousExercisesByDay);
       await loadDays();
-      return;
+      return false;
     }
 
     if (field === "notes") {
       setOpenExerciseNoteId("");
     }
+    return true;
   }
 
 
@@ -768,12 +810,14 @@ export function useProgramWeekCoachMutations({
         await offlineUpdateProgramExercise(offlineCtx, exerciseId, { priority });
       });
       await propagateExercisePatch(exerciseId, { priority });
+      return true;
     } catch {
       if (!isUndoingRef.current) {
         undoStackRef.current.pop();
       }
       setExercisesByDay(previousExercisesByDay);
       await loadDays();
+      return false;
     }
   }
 
@@ -1624,11 +1668,12 @@ export function useProgramWeekCoachMutations({
 
   function getCoachSetRowsForExercise(exercise: ProgramExercise) {
     const existingRows = athleteSetInputs[exercise.id] || [];
+    // Averages may fall back to coach prescription for empty shells; fill inputs do not.
     return mergeAthleteSetRowsWithDefaults(
       exercise,
       existingRows,
       getSetCount(exercise),
-    );
+    ).map((row) => applyAthleteSetDefaults(exercise, row));
   }
 
 
@@ -1636,7 +1681,12 @@ export function useProgramWeekCoachMutations({
     exercise: ProgramExercise,
     field: "reps" | "weight" | "rpe",
   ) {
-    const rows = getCoachSetRowsForExercise(exercise);
+    // Weight: use raw logged values only so coach prescription is not treated as
+    // an athlete override. Reps/RPE still use coach defaults for empty shells.
+    const rows =
+      field === "weight"
+        ? athleteSetInputs[exercise.id] || []
+        : getCoachSetRowsForExercise(exercise);
     const values = rows
       .map((row) => parseNumberValue(row[field]))
       .filter((value): value is number => value !== null);

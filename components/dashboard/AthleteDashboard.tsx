@@ -9,16 +9,14 @@ import {
   BarChart3,
   BookOpen,
   CalendarDays,
-  LineChart,
   Shirt,
-  Trophy,
   type LucideIcon,
 } from "lucide-react";
 import "@/styles/athlete-dashboard.css";
 import FillTodayCta from "@/components/dashboard/FillTodayCta";
-import AthleteWeeklyFillScoreCard from "@/components/dashboard/AthleteWeeklyFillScoreCard";
 import AthleteTodosHabitsWidget from "@/components/dashboard/AthleteTodosHabitsWidget";
 import AthleteDashboardKpiRow from "@/components/dashboard/AthleteDashboardKpiRow";
+import { dashboardFirstName } from "@/lib/dashboardGreeting";
 
 const widgetFallback = () => (
   <div className="min-h-[6rem] animate-pulse rounded-2xl bg-app-surface" />
@@ -32,21 +30,10 @@ const GoalsProgressWidget = dynamic(
   () => import("@/components/dashboard/GoalsProgressWidget"),
   { loading: widgetFallback, ssr: false },
 );
-const QuickBodyweightLog = dynamic(
-  () => import("@/components/dashboard/QuickBodyweightLog"),
-  { loading: widgetFallback, ssr: false },
-);
 const AthleteInboxPanel = dynamic(
   () => import("@/components/dashboard/AthleteInboxPanel"),
   { loading: widgetFallback, ssr: false },
 );
-
-type MobileQuickNavItem = {
-  href: string;
-  title: string;
-  description: string;
-  icon: LucideIcon;
-};
 
 type DesktopQuickLink = {
   href: string;
@@ -54,37 +41,9 @@ type DesktopQuickLink = {
   icon: LucideIcon;
 };
 
-const MOBILE_QUICK_NAV: MobileQuickNavItem[] = [
-  {
-    href: "/statistics",
-    icon: LineChart,
-    title: "Statistieken",
-    description: "Grafieken & progressie",
-  },
-  {
-    href: "/leaderboard",
-    icon: Trophy,
-    title: "Leaderboard",
-    description: "Ranglijsten & records",
-  },
-  {
-    href: "/merch",
-    icon: Shirt,
-    title: "Merch",
-    description: "Teamkleding & gear",
-  },
-  {
-    href: "/meet-week",
-    icon: CalendarDays,
-    title: "Meet-week",
-    description: "Wedstrijden & planning",
-  },
-];
-
 const DESKTOP_QUICK_LINKS: DesktopQuickLink[] = [
   { href: "/data", icon: BarChart3, label: "Data" },
   { href: "/invulscore", icon: Activity, label: "Invulscore" },
-  { href: "/leaderboard", icon: Trophy, label: "Leaderboard" },
   { href: "/merch", icon: Shirt, label: "Merch" },
   { href: "/meet-week", icon: CalendarDays, label: "Meet-week" },
   { href: "/kennisbank", icon: BookOpen, label: "Kennisbank" },
@@ -103,6 +62,7 @@ type AthleteDashboardProps = {
 
 export default function AthleteDashboard({
   userId,
+  fullName,
   role,
   weeklyFillScore,
   fillScoreLoading = false,
@@ -111,6 +71,7 @@ export default function AthleteDashboard({
   hasProgram = true,
 }: AthleteDashboardProps) {
   const programLabel = hasProgram ? "Week actief" : "Geen programma";
+  const firstName = dashboardFirstName(fullName);
 
   useEffect(() => {
     trackEvent("dashboard_view", { role: "atleet" });
@@ -120,54 +81,34 @@ export default function AthleteDashboard({
     <div className="athlete-dashboard athlete-dashboard--mobile-fit w-full">
       <div className="athlete-dashboard-mobile-column lg:hidden">
         <div className="athlete-dashboard-mobile-primary">
-          <div className="athlete-dashboard-bento">
-            <div className="athlete-dashboard-bento-metrics">
-              <AthleteWeeklyFillScoreCard
-                percentage={weeklyFillScore}
-                loading={fillScoreLoading}
-              />
-              <QuickBodyweightLog athleteId={userId} variant="athlete" surface="mobile" />
+          <div className="athlete-dashboard-mobile-stage">
+            <div className="athlete-dashboard-mobile-hero">
+              <p className="athlete-dashboard-mobile-greeting">Hey {firstName} 👋</p>
+              <div className="athlete-dashboard-mobile-hero-actions">
+                <div className="athlete-dashboard-bento-cta">
+                  <FillTodayCta
+                    athleteId={userId}
+                    variant="athlete"
+                    surface="mobile"
+                    programHref={programHref}
+                    programLoading={programLoading}
+                    hasProgram={hasProgram}
+                  />
+                </div>
+              </div>
             </div>
 
-            <div className="athlete-dashboard-bento-cta">
-              <FillTodayCta
-                athleteId={userId}
-                variant="athlete"
-                surface="mobile"
-                programHref={programHref}
-                programLoading={programLoading}
-                hasProgram={hasProgram}
-              />
-            </div>
-          </div>
-
-          <section
-            className="athlete-dashboard-quicklinks athlete-dashboard-quicklinks--mobile"
-            aria-label="Meer in de app"
-          >
-            <div className="athlete-dashboard-quicklinks-scroll">
-              {MOBILE_QUICK_NAV.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    aria-label={item.title}
-                    className="athlete-dashboard-quicknav-card app-focus-ring"
-                  >
-                    <Icon className="athlete-dashboard-quicknav-icon" aria-hidden="true" />
-                  </Link>
-                );
-              })}
-            </div>
-          </section>
-
-          <div className="athlete-dashboard-bento-todos">
-            <AthleteTodosHabitsWidget athleteId={userId} homePreview />
-          </div>
-
-          <div className="athlete-dashboard-bento-agenda">
-            <DashboardAgenda role={role} userId={userId} variant="athlete" />
+            <section
+              className="athlete-dashboard-stats-dock"
+              aria-label="stats"
+            >
+              <Link
+                href="/statistics"
+                className="athlete-dashboard-stats-btn app-focus-ring"
+              >
+                stats
+              </Link>
+            </section>
           </div>
         </div>
       </div>

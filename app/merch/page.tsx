@@ -8,6 +8,7 @@ import MerchAthleteShop from "@/components/merch/athlete/MerchAthleteShop";
 import { PageContainer, Panel } from "@/components/ui/design-system";
 import { PageLoading } from "@/components/ui/Skeleton";
 import Toast, { useToast } from "@/components/ui/Toast";
+import { useAuth } from "@/components/AuthProvider";
 import { supabase } from "@/lib/supabaseClient";
 import { isAthleteRole, isCoachLikeRole } from "@/lib/authRoles";
 import {
@@ -40,6 +41,12 @@ export default function MerchPage() {
 function MerchPageContent() {
   const searchParams = useSearchParams();
   const { message: toastMessage, showToast, clearToast } = useToast();
+  const {
+    userId: authUserId,
+    role: authRole,
+    profile: authProfile,
+    loading: authLoading,
+  } = useAuth();
   const [userId, setUserId] = useState("");
   const [coachId, setCoachId] = useState<string | null>(null);
   const [role, setRole] = useState("");
@@ -70,28 +77,21 @@ function MerchPageContent() {
   }, [searchParams]);
 
   useEffect(() => {
-    async function load() {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+    if (authLoading) return;
 
-      if (!user) {
-        window.location.href = "/login";
-        return;
-      }
+    if (!authUserId) {
+      window.location.href = "/login";
+      return;
+    }
 
-      setUserId(user.id);
+    let cancelled = false;
 
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("role, coach_id")
-        .eq("id", user.id)
-        .single();
-
-      const userRole = profile?.role || "";
+    async function load(viewerId: string, userRole: string) {
+      setUserId(viewerId);
       setRole(userRole);
-      setCoachId((profile?.coach_id as string | null) ?? null);
+      setCoachId((authProfile?.coach_id as string | null) ?? null);
       setItems(await loadMerchItems(isCoachLikeRole(userRole)));
+      if (cancelled) return;
 
       if (isCoachLikeRole(userRole)) {
         setOrdersLoading(true);
@@ -102,6 +102,7 @@ function MerchPageContent() {
             .select("id", { count: "exact", head: true })
             .eq("role", "atleet"),
         ]);
+        if (cancelled) return;
         setOrders(coachOrders);
         setAthleteCount(athletes.count || 0);
         setOrdersLoading(false);
@@ -109,15 +110,19 @@ function MerchPageContent() {
 
       if (isAthleteRole(userRole)) {
         setOrdersLoading(true);
-        setAthleteOrders(await loadAthleteMerchOrders(user.id));
+        setAthleteOrders(await loadAthleteMerchOrders(viewerId));
+        if (cancelled) return;
         setOrdersLoading(false);
       }
 
       setLoading(false);
     }
 
-    void load();
-  }, []);
+    void load(authUserId, authRole);
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, authProfile?.coach_id, authRole, authUserId]);
 
   async function refreshAthleteOrders() {
     if (!userId) return;

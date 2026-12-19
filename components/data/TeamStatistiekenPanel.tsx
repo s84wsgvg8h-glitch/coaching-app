@@ -84,9 +84,6 @@ export default function TeamStatistiekenPanel({
         <Link href="/athletes" className="app-btn-secondary text-xs">
           Atleten overzicht
         </Link>
-        <Link href="/leaderboard" className="app-btn-secondary text-xs">
-          Leaderboard
-        </Link>
       </div>
     </div>
   );

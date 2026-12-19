@@ -16,7 +16,7 @@ export async function loadCoachNavBadges(
   role: string,
 ): Promise<CoachNavBadges> {
   const [chat, todosResult, pendingResult, videoResult] = await Promise.all([
-    getUnopenedConversationCount(userId),
+    getUnopenedConversationCount(userId, role),
     loadCoachTodosFast(userId),
     isAdminRole(role)
       ? supabase

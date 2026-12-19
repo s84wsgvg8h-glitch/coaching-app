@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Pencil, X } from "lucide-react";
 import { supabase } from "@/lib/supabaseClient";
 import AppShell from "@/components/AppShell";
+import { useAuth } from "@/components/AuthProvider";
 import { PageContainer, PageHeader, Panel } from "@/components/ui/design-system";
 import { limitlessAthletesSeed } from "@/lib/limitlessAthletesSeed";
 
@@ -18,6 +19,7 @@ type LimitlessAthlete = {
 };
 
 export default function LimitlessDataPage() {
+  const { userId: authUserId, loading: authLoading } = useAuth();
   const [athletes, setAthletes] = useState<LimitlessAthlete[]>([]);
   const [importingSeed, setImportingSeed] = useState(false);
 
@@ -42,12 +44,10 @@ export default function LimitlessDataPage() {
   const [savingEdit, setSavingEdit] = useState(false);
 
   useEffect(() => {
-    async function init() {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+    if (authLoading) return;
 
-      if (!user) {
+    async function init() {
+      if (!authUserId) {
         window.location.href = "/login";
         return;
       }
@@ -56,8 +56,8 @@ export default function LimitlessDataPage() {
       await loadAthletes();
     }
 
-    init();
-  }, []);
+    void init();
+  }, [authLoading, authUserId]);
 
   async function importSeedAthletes() {
     const { data: existing, error: existingError } = await supabase

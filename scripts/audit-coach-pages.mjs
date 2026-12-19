@@ -13,7 +13,6 @@ const COACH_ROUTES = [
   "/agenda",
   "/wedstrijd-kalender",
   "/data",
-  "/leaderboard",
   "/oefeningenbibliotheek",
   "/betalingen",
   "/organisatie",

@@ -5,7 +5,6 @@ import { usePathname } from "next/navigation";
 import {
   BarChart3,
   Building2,
-  Calendar,
   ChevronLeft,
   ClipboardList,
   CreditCard,
@@ -19,7 +18,6 @@ import { useAuth } from "@/components/AuthProvider";
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/athletes", label: "Atleten", icon: Users },
-  { href: "/agenda", label: "Agenda", icon: Calendar },
   { href: "/data", label: "Data", icon: BarChart3 },
   { href: "/todo", label: "Taken", icon: ClipboardList },
   { href: "/chat", label: "Chat", icon: MessageSquare },

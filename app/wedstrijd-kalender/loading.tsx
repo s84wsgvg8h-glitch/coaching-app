@@ -1,10 +1,10 @@
 import AppShellRouteLoading from "@/components/loading/AppShellRouteLoading";
 import { AthleteGenericPageSkeleton } from "@/components/mobile/AthleteMobileSkeletons";
 
-export default function LeaderboardLoading() {
+export default function WedstrijdKalenderLoading() {
   return (
-    <AppShellRouteLoading hideMobileTopBar>
-      <AthleteGenericPageSkeleton rows={8} />
+    <AppShellRouteLoading>
+      <AthleteGenericPageSkeleton rows={6} />
     </AppShellRouteLoading>
   );
 }

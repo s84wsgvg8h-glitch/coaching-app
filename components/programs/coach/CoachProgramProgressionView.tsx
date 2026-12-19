@@ -20,6 +20,12 @@ type CoachProgramProgressionViewProps = {
     exerciseId: string,
     updates: { load: string; reps: string; rpe: string },
   ) => void | Promise<void>;
+  onSaveCells?: (
+    changes: Array<{
+      exerciseId: string;
+      updates: { load: string; reps: string; rpe: string };
+    }>,
+  ) => void | Promise<void>;
 };
 
 const CoachProgramProgressionView = forwardRef<
@@ -35,6 +41,7 @@ const CoachProgramProgressionView = forwardRef<
     availableBlocks = [],
     weeksByBlock = {},
     onSaveCell,
+    onSaveCells,
   },
   ref,
 ) {
@@ -122,6 +129,7 @@ const CoachProgramProgressionView = forwardRef<
           isActive={activePanelId === "primary"}
           onActivate={() => setActivePanelId("primary")}
           onSaveCell={onSaveCell}
+          onSaveCells={onSaveCells}
         />
 
         {isCompareOpen && compareBlock ? (

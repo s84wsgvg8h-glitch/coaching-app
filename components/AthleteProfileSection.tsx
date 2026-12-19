@@ -594,7 +594,7 @@ export default function AthleteProfileSection({
       lidnummerMarkedNa,
     });
     if (coachId) {
-      void refreshCoachAutoTodos(coachId);
+      void refreshCoachAutoTodos(coachId, false, { force: true });
     }
 
     setMessage("Opgeslagen.");

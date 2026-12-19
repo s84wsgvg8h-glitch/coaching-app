@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import AppShell from "@/components/AppShell";
+import { useAuth } from "@/components/AuthProvider";
 import { PageContainer, PageHeader, Panel } from "@/components/ui/design-system";
 import { supabase } from "@/lib/supabaseClient";
 import { isAthleteRole, isCoachLikeRole } from "@/lib/authRoles";
@@ -67,6 +68,7 @@ function MeetWeekContent() {
   const searchParams = useSearchParams();
   const athleteQuery = searchParams.get("athlete");
   const competitionQuery = searchParams.get("competition");
+  const { userId: authUserId, role: authRole, profile: authProfile, loading: authLoading } = useAuth();
 
   const [loading, setLoading] = useState(true);
   const [role, setRole] = useState("");
@@ -116,35 +118,28 @@ function MeetWeekContent() {
 
   useEffect(() => {
     document.title = "Meet-week";
+  }, []);
 
-    async function init() {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+  useEffect(() => {
+    if (authLoading) return;
+    if (!authUserId) {
+      window.location.href = "/login";
+      return;
+    }
 
-      if (!user) {
-        window.location.href = "/login";
-        return;
-      }
+    let cancelled = false;
 
-      setViewerId(user.id);
-
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("role, coach_id, full_name")
-        .eq("id", user.id)
-        .single();
-
-      const userRole = profile?.role || "";
+    async function init(viewerId: string, userRole: string) {
+      setViewerId(viewerId);
       setRole(userRole);
-      setCoachId(profile?.coach_id || user.id);
+      setCoachId(authProfile?.coach_id || viewerId);
 
       if (isAthleteRole(userRole)) {
-        const athleteId = user.id;
+        const athleteId = viewerId;
         setTargetAthleteId(athleteId);
-        setTargetAthleteName(profile?.full_name || "Atleet");
+        setTargetAthleteName(authProfile?.full_name || "Atleet");
         await loadMeetData(athleteId, competitionQuery);
-        setLoading(false);
+        if (!cancelled) setLoading(false);
         return;
       }
 
@@ -153,8 +148,8 @@ function MeetWeekContent() {
         return;
       }
 
-      const ctx = (await loadCoachOrgContext(user.id)) || {
-        coachId: user.id,
+      const ctx = (await loadCoachOrgContext(viewerId)) || {
+        coachId: viewerId,
         role: userRole,
         organizationId: null,
       };
@@ -168,6 +163,7 @@ function MeetWeekContent() {
 
       athletesQuery = applyAthleteScope(athletesQuery, ctx);
       const { data: athleteRows } = await athletesQuery;
+      if (cancelled) return;
       const options = athleteRows || [];
       setAthletes(options);
 
@@ -185,11 +181,14 @@ function MeetWeekContent() {
       setTargetAthleteId(resolvedAthleteId);
       setTargetAthleteName(athlete?.full_name || "Atleet");
       await loadMeetData(resolvedAthleteId, competitionQuery);
-      setLoading(false);
+      if (!cancelled) setLoading(false);
     }
 
-    void init();
-  }, [athleteQuery, competitionQuery, loadMeetData, router]);
+    void init(authUserId, authRole);
+    return () => {
+      cancelled = true;
+    };
+  }, [athleteQuery, authLoading, authProfile?.coach_id, authProfile?.full_name, authRole, authUserId, competitionQuery, loadMeetData, router]);
 
   const isCoach = isCoachLikeRole(role);
   const isAthlete = isAthleteRole(role);

@@ -1,9 +1,20 @@
+import { formatCanonicalSetMetrics } from "@/lib/canonicalSetRow";
 import { supabase } from "@/lib/supabaseClient";
 import {
   addDays,
   formatShortDate,
   type BwWeekOption,
 } from "@/lib/chatBwData";
+import {
+  fetchAllByAthleteId,
+  fetchAllByInFilter,
+} from "@/lib/supabaseChunkedQuery";
+import {
+  categorizeLift,
+  matchesLiftVariantFilter,
+  TONNAGE_LIFT_VARIANT_FILTER,
+  type LiftVariantFilter,
+} from "@/lib/statisticsLiftCatalog";
 
 export type SbdLift = "squat" | "bench" | "deadlift";
 
@@ -43,28 +54,125 @@ export function formatVolumeWeekOptionLabel(week: BwWeekOption) {
   return `${week.blockTitle} · ${week.weekTitle} (${dateRange})`;
 }
 
-function parseNumber(value: string | null | undefined) {
-  if (!value) return null;
-
-  const normalized = value.replace(",", ".").trim();
-  if (!normalized) return null;
-
-  const parsed = Number(normalized);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
 function emptyLiftVolume(): LiftVolume {
   return { sets: 0, reps: 0, tonnage: 0 };
 }
 
+/**
+ * Map an exercise name onto an SBD family using the shared lift catalog.
+ * Returns null for accessories / unclassified names (same as e1RM).
+ */
 export function classifySbdLift(exerciseName: string): SbdLift | null {
-  const cleanName = exerciseName.toLowerCase();
+  return categorizeLift(exerciseName)?.lift ?? null;
+}
 
-  if (cleanName.includes("squat")) return "squat";
-  if (cleanName.includes("bench")) return "bench";
-  if (cleanName.includes("deadlift")) return "deadlift";
+/**
+ * Lift family for volume/tonnage. Default = full SBD family (quaternary),
+ * independent of the e1RM Primary/Secondary/Tertiary chart menu.
+ */
+export function resolveVolumeLift(
+  exerciseName: string,
+  variantFilter: LiftVariantFilter = TONNAGE_LIFT_VARIANT_FILTER,
+): SbdLift | null {
+  const classification = categorizeLift(exerciseName);
+  if (!classification) return null;
+  if (!matchesLiftVariantFilter(classification, variantFilter)) return null;
+  return classification.lift;
+}
 
-  return null;
+export type VolumeLoggedSetInput = {
+  exerciseName: string;
+  coachLoad: string | null;
+  coachReps: string | null;
+  athleteWeight: string | null;
+  athleteReps: string | null;
+  /** Optional — when present, counts toward active-set detection. */
+  athleteRpe?: string | null;
+  /** See `CanonicalSetInput.athleteRowExists`. Default: no athlete DB row. */
+  athleteRowExists?: boolean;
+  blockId: string;
+  blockTitle: string;
+  blockStartDate: string;
+  weekId: string;
+  weekTitle: string;
+  weekNumber: number;
+  dayNumber: number;
+};
+
+/**
+ * Pure weekly SBD volume aggregation — full lift family (all variants by default).
+ * Weight/reps/tonnage come from `formatCanonicalSetMetrics` (same as Statistics
+ * set rows). No RPE gate: every logged set with weight×reps counts toward tonnage.
+ */
+export function aggregateWeeklySbdVolume(
+  sets: VolumeLoggedSetInput[],
+  variantFilter: LiftVariantFilter = TONNAGE_LIFT_VARIANT_FILTER,
+): WeeklyVolumeRow[] {
+  const volumeByWeek = new Map<string, WeeklyVolumeRow>();
+
+  for (const setRow of sets) {
+    const lift = resolveVolumeLift(setRow.exerciseName, variantFilter);
+    if (!lift) continue;
+    if (!setRow.blockStartDate) continue;
+
+    const date = addDays(
+      setRow.blockStartDate,
+      (setRow.weekNumber - 1) * 7 + (setRow.dayNumber - 1),
+    );
+    if (!date) continue;
+
+    const weekStartDate =
+      addDays(setRow.blockStartDate, (setRow.weekNumber - 1) * 7) || date;
+
+    const weekKey = `${setRow.blockId}:${setRow.weekId}`;
+    const existing =
+      volumeByWeek.get(weekKey) ||
+      ({
+        id: weekKey,
+        date,
+        weekStartDate,
+        blockId: setRow.blockId,
+        blockTitle: setRow.blockTitle || "Block",
+        weekId: setRow.weekId,
+        weekTitle: setRow.weekTitle || `Week ${setRow.weekNumber}`,
+        weekNumber: setRow.weekNumber,
+        squat: emptyLiftVolume(),
+        bench: emptyLiftVolume(),
+        deadlift: emptyLiftVolume(),
+      } satisfies WeeklyVolumeRow);
+
+    const metrics = formatCanonicalSetMetrics({
+      coachLoad: setRow.coachLoad,
+      coachReps: setRow.coachReps,
+      exerciseName: setRow.exerciseName,
+      athleteWeight: setRow.athleteWeight,
+      athleteReps: setRow.athleteReps,
+      athleteRpe: setRow.athleteRpe ?? null,
+      athleteRowExists: setRow.athleteRowExists,
+    });
+
+    // Cleared athlete rows must not inflate set counts or tonnage.
+    if (!metrics.isActive) continue;
+
+    existing[lift].sets += 1;
+
+    if (metrics.reps !== null) {
+      existing[lift].reps += metrics.reps;
+    }
+    if (metrics.tonnage !== null) {
+      existing[lift].tonnage += metrics.tonnage;
+    }
+
+    volumeByWeek.set(weekKey, existing);
+  }
+
+  return Array.from(volumeByWeek.values())
+    .filter(
+      (row) =>
+        row.squat.sets + row.bench.sets + row.deadlift.sets > 0 ||
+        row.squat.reps + row.bench.reps + row.deadlift.reps > 0,
+    )
+    .sort((a, b) => a.date.localeCompare(b.date));
 }
 
 export function buildVolumeWeekOptions(rows: WeeklyVolumeRow[]): BwWeekOption[] {
@@ -224,76 +332,97 @@ export async function loadAthleteSbdVolumeData(athleteId: string) {
   const blockById = Object.fromEntries(blocks.map((block) => [block.id, block]));
   const blockIds = blocks.map((block) => block.id);
 
-  const { data: weeks, error: weeksError } = await supabase
-    .from("program_weeks")
-    .select("id, title, week_number, program_block_id")
-    .in("program_block_id", blockIds)
-    .order("week_number", { ascending: true });
+  const { data: weeks, error: weeksError } = await fetchAllByInFilter<{
+    id: string;
+    title: string;
+    week_number: number;
+    program_block_id: string;
+  }>(
+    "program_weeks",
+    "program_block_id",
+    blockIds,
+    "id, title, week_number, program_block_id",
+    [{ column: "week_number", ascending: true }],
+  );
 
   if (weeksError) {
-    throw new Error(weeksError.message);
+    throw new Error(weeksError);
   }
 
-  if (!weeks?.length) {
+  if (!weeks.length) {
     return [] as WeeklyVolumeRow[];
   }
 
   const weekById = Object.fromEntries(weeks.map((week) => [week.id, week]));
   const weekIds = weeks.map((week) => week.id);
 
-  const { data: days, error: daysError } = await supabase
-    .from("program_days")
-    .select("id, title, day_number, program_week_id")
-    .in("program_week_id", weekIds)
-    .order("day_number", { ascending: true });
+  const { data: days, error: daysError } = await fetchAllByInFilter<{
+    id: string;
+    title: string;
+    day_number: number;
+    program_week_id: string;
+  }>(
+    "program_days",
+    "program_week_id",
+    weekIds,
+    "id, title, day_number, program_week_id",
+    [{ column: "day_number", ascending: true }],
+  );
 
   if (daysError) {
-    throw new Error(daysError.message);
+    throw new Error(daysError);
   }
 
-  if (!days?.length) {
+  if (!days.length) {
     return [] as WeeklyVolumeRow[];
   }
 
   const dayById = Object.fromEntries(days.map((day) => [day.id, day]));
   const dayIds = days.map((day) => day.id);
 
-  const { data: exercises, error: exercisesError } = await supabase
-    .from("program_exercises")
-    .select("id, name, program_day_id, load, reps")
-    .in("program_day_id", dayIds);
+  const { data: exercises, error: exercisesError } = await fetchAllByInFilter<{
+    id: string;
+    name: string;
+    program_day_id: string;
+    load: string | null;
+    reps: string | null;
+  }>("program_exercises", "program_day_id", dayIds, "id, name, program_day_id, load, reps");
 
   if (exercisesError) {
-    throw new Error(exercisesError.message);
+    throw new Error(exercisesError);
   }
 
-  if (!exercises?.length) {
+  if (!exercises.length) {
     return [] as WeeklyVolumeRow[];
   }
 
   const exerciseById = Object.fromEntries(
     exercises.map((exercise) => [exercise.id, exercise]),
   );
-  const exerciseIds = exercises.map((exercise) => exercise.id);
+  const exerciseIdSet = new Set(exercises.map((exercise) => exercise.id));
 
-  const { data: setRows, error: setRowsError } = await supabase
-    .from("athlete_exercise_sets")
-    .select("program_exercise_id, athlete_id, reps, weight")
-    .eq("athlete_id", athleteId)
-    .in("program_exercise_id", exerciseIds);
+  const { data: athleteSets, error: setRowsError } = await fetchAllByAthleteId<{
+    program_exercise_id: string;
+    athlete_id: string;
+    reps: string | null;
+    weight: string | null;
+  }>(
+    "athlete_exercise_sets",
+    athleteId,
+    "program_exercise_id, athlete_id, reps, weight",
+  );
 
   if (setRowsError) {
-    throw new Error(setRowsError.message);
+    throw new Error(setRowsError);
   }
 
-  const volumeByWeek = new Map<string, WeeklyVolumeRow>();
+  const loggedSets: VolumeLoggedSetInput[] = [];
 
-  for (const setRow of setRows || []) {
+  for (const setRow of athleteSets || []) {
+    if (!exerciseIdSet.has(setRow.program_exercise_id)) continue;
+
     const exercise = exerciseById[setRow.program_exercise_id];
     if (!exercise) continue;
-
-    const lift = classifySbdLift(exercise.name || "");
-    if (!lift) continue;
 
     const day = dayById[exercise.program_day_id];
     if (!day) continue;
@@ -304,54 +433,21 @@ export async function loadAthleteSbdVolumeData(athleteId: string) {
     const block = blockById[week.program_block_id];
     if (!block?.start_date) continue;
 
-    const date = addDays(
-      block.start_date,
-      (week.week_number - 1) * 7 + (day.day_number - 1),
-    );
-
-    if (!date) continue;
-
-    const weekStartDate =
-      addDays(block.start_date, (week.week_number - 1) * 7) || date;
-
-    const weekKey = `${block.id}:${week.id}`;
-    const existing =
-      volumeByWeek.get(weekKey) ||
-      ({
-        id: weekKey,
-        date,
-        weekStartDate,
-        blockId: block.id,
-        blockTitle: block.title || "Block",
-        weekId: week.id,
-        weekTitle: week.title || `Week ${week.week_number}`,
-        weekNumber: week.week_number,
-        squat: emptyLiftVolume(),
-        bench: emptyLiftVolume(),
-        deadlift: emptyLiftVolume(),
-      } satisfies WeeklyVolumeRow);
-
-    existing[lift].sets += 1;
-
-    const reps =
-      parseNumber(setRow.reps) ?? parseNumber(exercise.reps);
-    if (reps !== null) {
-      existing[lift].reps += reps;
-    }
-
-    const weight = parseNumber(setRow.weight);
-    if (weight !== null && reps !== null && weight > 0 && reps > 0) {
-      existing[lift].tonnage += weight * reps;
-    }
-
-    volumeByWeek.set(weekKey, existing);
+    loggedSets.push({
+      exerciseName: exercise.name || "",
+      coachLoad: exercise.load,
+      coachReps: exercise.reps,
+      athleteWeight: setRow.weight,
+      athleteReps: setRow.reps,
+      blockId: block.id,
+      blockTitle: block.title || "Block",
+      blockStartDate: block.start_date,
+      weekId: week.id,
+      weekTitle: week.title || `Week ${week.week_number}`,
+      weekNumber: week.week_number,
+      dayNumber: day.day_number,
+    });
   }
 
-  return Array.from(volumeByWeek.values())
-    .filter(
-      (row) =>
-        row.squat.sets + row.bench.sets + row.deadlift.sets > 0 ||
-        row.squat.reps + row.bench.reps + row.deadlift.reps > 0,
-    )
-    .sort((a, b) => a.date.localeCompare(b.date));
+  return aggregateWeeklySbdVolume(loggedSets);
 }

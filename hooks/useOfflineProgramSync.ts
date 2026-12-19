@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import {
   clearProgramEditQueue,
   dispatchProgramOfflineSyncComplete,
@@ -13,22 +13,46 @@ import {
 
 const RETRY_INTERVAL_MS = 20_000;
 
-export function useOfflineProgramSync() {
-  const [count, setCount] = useState(0);
-  const [syncing, setSyncing] = useState(false);
-  const [isOnline, setIsOnline] = useState(
-    typeof navigator === "undefined" ? true : navigator.onLine,
-  );
-  const syncingRef = useRef(false);
+type OfflineProgramSyncSnapshot = {
+  count: number;
+  syncing: boolean;
+  isOnline: boolean;
+};
 
-  const refreshCount = useCallback(() => {
-    setCount(getProgramEditQueueCount());
-  }, []);
+type OfflineProgramSyncController = {
+  getSnapshot: () => OfflineProgramSyncSnapshot;
+  subscribe: (listener: () => void) => () => void;
+  retry: () => Promise<void>;
+  dismiss: () => void;
+  refreshCount: () => void;
+};
 
-  const retry = useCallback(async () => {
-    if (syncingRef.current) return;
-    syncingRef.current = true;
-    setSyncing(true);
+let controller: OfflineProgramSyncController | null = null;
+
+function createOfflineProgramSyncController(): OfflineProgramSyncController {
+  let snapshot: OfflineProgramSyncSnapshot = {
+    count: 0,
+    syncing: false,
+    isOnline: typeof navigator === "undefined" ? true : navigator.onLine,
+  };
+  const listeners = new Set<() => void>();
+  let syncing = false;
+  let started = false;
+  let cleanup: (() => void) | null = null;
+
+  function emit(next: Partial<OfflineProgramSyncSnapshot>) {
+    snapshot = { ...snapshot, ...next };
+    listeners.forEach((listener) => listener());
+  }
+
+  function refreshCount() {
+    emit({ count: getProgramEditQueueCount() });
+  }
+
+  async function retry() {
+    if (syncing) return;
+    syncing = true;
+    emit({ syncing: true });
     try {
       const result = await flushProgramEditQueue();
       await mirrorProgramEditQueueToIdb();
@@ -37,29 +61,30 @@ export function useOfflineProgramSync() {
         dispatchProgramOfflineSyncComplete(result.affectedWeeks);
       }
     } finally {
-      syncingRef.current = false;
-      setSyncing(false);
+      syncing = false;
+      emit({ syncing: false });
     }
-  }, [refreshCount]);
+  }
 
-  const dismiss = useCallback(() => {
+  function dismiss() {
     clearProgramEditQueue();
     void mirrorProgramEditQueueToIdb();
     refreshCount();
-  }, [refreshCount]);
+  }
 
-  useEffect(() => {
+  function ensureStarted() {
+    if (started || typeof window === "undefined") return;
+    started = true;
+
     void restoreProgramEditQueueFromIdb().then(refreshCount);
-  }, [refreshCount]);
 
-  useEffect(() => {
     function handleOnline() {
-      setIsOnline(true);
+      emit({ isOnline: true });
       void retry();
     }
 
     function handleOffline() {
-      setIsOnline(false);
+      emit({ isOnline: false });
       refreshCount();
     }
 
@@ -85,7 +110,7 @@ export function useOfflineProgramSync() {
       }
     }, RETRY_INTERVAL_MS);
 
-    return () => {
+    cleanup = () => {
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
@@ -94,13 +119,56 @@ export function useOfflineProgramSync() {
         handleQueueChanged,
       );
       window.clearInterval(intervalId);
+      started = false;
+      cleanup = null;
     };
-  }, [refreshCount, retry]);
+  }
 
   return {
-    count,
-    syncing,
-    isOnline,
+    getSnapshot: () => snapshot,
+    subscribe: (listener) => {
+      ensureStarted();
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0 && cleanup) {
+          cleanup();
+        }
+      };
+    },
+    retry,
+    dismiss,
+    refreshCount,
+  };
+}
+
+function getController() {
+  if (!controller) {
+    controller = createOfflineProgramSyncController();
+  }
+  return controller;
+}
+
+/**
+ * Shared offline program-edit sync. AppShell and program week pages can both
+ * call this without starting duplicate intervals or flushes.
+ */
+export function useOfflineProgramSync() {
+  const active = getController();
+  const snapshot = useSyncExternalStore(
+    active.subscribe,
+    active.getSnapshot,
+    active.getSnapshot,
+  );
+
+  const retry = useCallback(() => active.retry(), [active]);
+  const dismiss = useCallback(() => active.dismiss(), [active]);
+  const refreshCount = useCallback(() => active.refreshCount(), [active]);
+
+  return {
+    count: snapshot.count,
+    syncing: snapshot.syncing,
+    isOnline: snapshot.isOnline,
     retry,
     dismiss,
     refreshCount,

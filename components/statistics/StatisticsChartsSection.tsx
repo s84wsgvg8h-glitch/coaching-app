@@ -31,7 +31,7 @@ import {
   buildExerciseVolumeChart,
   buildLiftE1rmChart,
   buildLoadProgressionChart,
-  buildTonnageChart,
+  buildTonnageChartFromSetRows,
   buildWeeklyIntensityChart,
   EMPTY_DATE_RANGE,
   formatLiftLabel,
@@ -47,9 +47,12 @@ import {
 import type { WeeklyVolumeRow } from "@/lib/chatVolumeData";
 import {
   buildCombinedWeeklyE1rmSeries,
+  buildSharedE1rmWeekDomain,
   buildWeeklyE1rmSeries,
+  trimE1rmSeriesToPlottedRange,
   type E1rmChartMode,
 } from "@/lib/statisticsE1rm";
+import { TONNAGE_LIFT_VARIANT_FILTER } from "@/lib/statisticsLiftCatalog";
 import {
   buildGlPointsSbdSeries,
   buildGlPointsTotalSeries,
@@ -66,6 +69,7 @@ import {
 import {
   CheckinLineChart,
   E1rmAllLiftsChart,
+  E1rmAllLiftsChartLegend,
   E1rmLiftChart,
   GlPointsSbdChart,
   GlPointsTotalChart,
@@ -77,9 +81,12 @@ import {
   collectNumericValues,
   computeCountAxisDomain,
   computeNiceDomain,
+  computeRpeAxisDomain,
   computeWeightAxisDomain,
   countYAxisProps,
+  BAR_PROPS,
   LINE_PROPS,
+  rpeYAxisProps,
   StatisticsChartTooltip,
   weekAxisProps,
   weightYAxisProps,
@@ -141,7 +148,14 @@ function VolumeBarChart({
           formatter={(value) => [String(value), valueLabel]}
         />
         <BlockDividers data={data} />
-        <Bar dataKey="value" name={valueLabel} fill={color} radius={[4, 4, 0, 0]} maxBarSize={40} />
+        <Bar
+          {...BAR_PROPS}
+          dataKey="value"
+          name={valueLabel}
+          fill={color}
+          radius={[4, 4, 0, 0]}
+          maxBarSize={40}
+        />
       </BarChart>
     </ResponsiveContainer>
   );
@@ -278,10 +292,6 @@ export default function StatisticsChartsSection({
     return applyChartBlockFilter(recoveryRows, preset, blockMetas);
   }
 
-  function filterVolumeRows(preset: ChartBlockFilterPreset) {
-    return applyChartBlockFilter(volumeRows, preset, blockMetas);
-  }
-
   function exerciseSelector(
     instance: StatisticsChartInstance,
     options: string[],
@@ -360,6 +370,11 @@ export default function StatisticsChartsSection({
           title={entry.label}
           subtitle="e1RM trend per week"
           axisData={data}
+          postAxisFooter={
+            <E1rmAllLiftsChartLegend
+              overlayMetric={getChartOverlay(chartKey)}
+            />
+          }
           {...chartModeProps}
           {...overlayFrameProps}
           {...frameProps}
@@ -381,16 +396,27 @@ export default function StatisticsChartsSection({
       if (!lift) return null;
 
       const data = mergeChartOverlay(
-        buildWeeklyE1rmSeries(
-          overlayInput.setRows,
-          lift,
-          getChartMode(chartKey),
+        trimE1rmSeriesToPlottedRange(
+          buildWeeklyE1rmSeries(
+            overlayInput.setRows,
+            lift,
+            getChartMode(chartKey),
+            undefined,
+            buildSharedE1rmWeekDomain(
+              overlayInput.setRows,
+              TONNAGE_LIFT_VARIANT_FILTER,
+              { lift },
+            ),
+          ),
         ),
         getChartOverlay(chartKey),
         {
           mode: getChartMode(chartKey),
           ...overlayInput,
         },
+      );
+      const hasLiftValues = data.some(
+        (point) => typeof point.value === "number",
       );
 
       return (
@@ -404,7 +430,7 @@ export default function StatisticsChartsSection({
           {...overlayFrameProps}
           {...frameProps}
         >
-          {data.length === 0 ? (
+          {!hasLiftValues ? (
             <EmptyChart message={`Geen ${formatLiftLabel(lift)} data.`} />
           ) : (
             <E1rmLiftChart
@@ -521,11 +547,6 @@ export default function StatisticsChartsSection({
         filterSetRows(getFilter(chartKey)),
         filterBwRows(getFilter(chartKey)),
         getChartMode(chartKey),
-        {
-          squat: "competition",
-          bench: "competition",
-          deadlift: "competition",
-        },
       );
 
       return (
@@ -551,11 +572,6 @@ export default function StatisticsChartsSection({
         filterSetRows(getFilter(chartKey)),
         filterBwRows(getFilter(chartKey)),
         getChartMode(chartKey),
-        {
-          squat: "competition",
-          bench: "competition",
-          deadlift: "competition",
-        },
       );
 
       return (
@@ -654,10 +670,7 @@ export default function StatisticsChartsSection({
         mode,
       );
 
-      const rpeDomain = computeNiceDomain(collectNumericValues(data, ["rpe"]), {
-        minFloor: 0,
-        maxCeil: 10,
-      });
+      const rpeDomain = computeRpeAxisDomain(collectNumericValues(data, ["rpe"]));
       const pctDomain = computeNiceDomain(
         collectNumericValues(data, ["intensityPct"]),
         { minFloor: 0, maxCeil: 100 },
@@ -676,9 +689,9 @@ export default function StatisticsChartsSection({
           ) : (
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={withChartAxisIndex(data)} margin={CHART_MARGIN}>
-                <CartesianGrid {...CHART_GRID} />
+                <CartesianGrid {...CHART_GRID} yAxisId="left" />
                 <XAxis {...weekAxisProps(data)} />
-                <YAxis yAxisId="left" {...weightYAxisProps(rpeDomain)} />
+                <YAxis yAxisId="left" {...rpeYAxisProps(rpeDomain)} />
                 <YAxis
                   yAxisId="right"
                   orientation="right"
@@ -732,8 +745,8 @@ export default function StatisticsChartsSection({
       const lift = getLiftFromChartId(chartId);
       if (!lift) return null;
 
-      const data = buildTonnageChart(
-        filterVolumeRows(getFilter(chartKey)),
+      const data = buildTonnageChartFromSetRows(
+        filterSetRows(getFilter(chartKey)),
         lift,
         EMPTY_DATE_RANGE,
       );

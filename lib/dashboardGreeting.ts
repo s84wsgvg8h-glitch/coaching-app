@@ -9,21 +9,3 @@ export function getDashboardGreeting(date = new Date()) {
 export function dashboardFirstName(fullName: string) {
   return fullName.split(/\s+/)[0] || fullName || "Coach";
 }
-
-export function formatDashboardGreetingTitle(
-  fullName: string,
-  date = new Date(),
-) {
-  const firstName = dashboardFirstName(fullName);
-  const greeting = getDashboardGreeting(date);
-  if (!greeting) return `${firstName} 👋`;
-  return `${greeting}, ${firstName} 👋`;
-}
-
-export function formatDashboardDate(date = new Date()) {
-  return new Intl.DateTimeFormat("nl-NL", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-  }).format(date);
-}

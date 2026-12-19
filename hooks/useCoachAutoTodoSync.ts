@@ -21,6 +21,8 @@ export function useCoachAutoTodoSync(
     if (!coachId) return;
 
     let cancelled = false;
+    let idleHandle: number | null = null;
+    let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
 
     async function runSync() {
       await refreshCoachAutoTodos(coachId!, isAdmin);
@@ -29,7 +31,13 @@ export function useCoachAutoTodoSync(
       }
     }
 
-    void runSync();
+    if ("requestIdleCallback" in window) {
+      idleHandle = window.requestIdleCallback(() => void runSync(), {
+        timeout: 4000,
+      });
+    } else {
+      timeoutHandle = globalThis.setTimeout(() => void runSync(), 2500);
+    }
 
     const interval = window.setInterval(() => {
       void runSync();
@@ -50,6 +58,12 @@ export function useCoachAutoTodoSync(
 
     return () => {
       cancelled = true;
+      if (idleHandle !== null && "cancelIdleCallback" in window) {
+        window.cancelIdleCallback(idleHandle);
+      }
+      if (timeoutHandle !== null) {
+        globalThis.clearTimeout(timeoutHandle);
+      }
       window.clearInterval(interval);
       window.removeEventListener("focus", handleFocus);
       document.removeEventListener("visibilitychange", handleVisibilityChange);

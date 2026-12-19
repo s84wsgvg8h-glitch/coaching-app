@@ -207,10 +207,7 @@ export default function TodaysFocusWidget({
                     <ul className="dashboard-focus-appointment-list">
                       {(appointmentsByDate[date] || []).map((appointment) => (
                         <li key={appointment.id}>
-                          <Link
-                            href="/agenda"
-                            className="dashboard-focus-appointment-row app-focus-ring"
-                          >
+                          <div className="dashboard-focus-appointment-row">
                             <span className="shrink-0 text-[10px] font-semibold tabular-nums text-app-accent">
                               {appointment.all_day
                                 ? "Hele dag"
@@ -227,7 +224,7 @@ export default function TodaysFocusWidget({
                                 )}
                               </span>
                             ) : null}
-                          </Link>
+                          </div>
                         </li>
                       ))}
                     </ul>

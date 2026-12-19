@@ -6,7 +6,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useOfflineSetSync } from "@/hooks/useOfflineSetSync";
 import { useOfflineProgramSync } from "@/hooks/useOfflineProgramSync";
 import { PROGRAM_OFFLINE_SYNC_COMPLETE_EVENT } from "@/lib/offlineProgramEditQueue";
-import { PROGRAM_BLOCK_EXERCISES_UPDATED_EVENT } from "@/lib/programWeek/applyExerciseAcrossBlock";
+import {
+  PROGRAM_BLOCK_EXERCISES_UPDATED_EVENT,
+  type ProgramBlockExercisesUpdatedDetail,
+} from "@/lib/programWeek/applyExerciseAcrossBlock";
+import { patchBlockExerciseCaches } from "@/lib/programWeek/patchBlockExerciseCaches";
 import { useProgramVideoRecorder } from "@/hooks/useProgramVideoRecorder";
 import { useAuth } from "@/components/AuthProvider";
 import { insertAthleteExtraExerciseForDay, deleteAthleteExtraExercise, updateAthleteExtraExerciseName, type AthleteExtraExerciseInput } from "@/lib/athleteExtraExercise";
@@ -1023,8 +1027,34 @@ export default function ProgramWeekPageProvider() {
 
   useEffect(() => {
     function handleBlockExercisesUpdated(event: Event) {
-      const detail = (event as CustomEvent<{ blockId?: string }>).detail;
+      const detail = (event as CustomEvent<ProgramBlockExercisesUpdatedDetail>)
+        .detail;
       if (detail?.blockId !== blockId) return;
+
+      const exerciseIds = Array.isArray(detail.exerciseIds)
+        ? detail.exerciseIds
+        : [];
+      const patch = detail.patch || {};
+
+      // Apply instantly to progression + cached weeks so other weeks don't
+      // need a network reload before the coach sees the change.
+      if (exerciseIds.length > 0 && Object.keys(patch).length > 0) {
+        progression.patchProgressionExercises(
+          exerciseIds.map((exerciseId) => ({
+            exerciseId,
+            updates: patch as Partial<ProgramExercise>,
+          })),
+        );
+        void patchBlockExerciseCaches({
+          queryClient,
+          blockId,
+          weekIds: blockWeeks.map((week) => week.id),
+          exerciseIds,
+          patch,
+        });
+        return;
+      }
+
       void progression.refreshProgressionSnapshot({ silent: true });
     }
 
@@ -1038,7 +1068,13 @@ export default function ProgramWeekPageProvider() {
         handleBlockExercisesUpdated,
       );
     };
-  }, [blockId, progression.refreshProgressionSnapshot]);
+  }, [
+    blockId,
+    blockWeeks,
+    progression.patchProgressionExercises,
+    progression.refreshProgressionSnapshot,
+    queryClient,
+  ]);
 
   const addAthleteExtraExercise = useCallback(
     async (
@@ -1211,26 +1247,54 @@ export default function ProgramWeekPageProvider() {
     [isCoachView, loadDays, progression.refreshProgressionSnapshot],
   );
 
+  const handleProgressionSaveCells = useCallback(
+    async (
+      changes: Array<{
+        exerciseId: string;
+        updates: { load: string; reps: string; rpe: string };
+      }>,
+    ) => {
+      if (changes.length === 0) return;
+
+      const cleanedChanges = changes.map((change) => ({
+        exerciseId: change.exerciseId,
+        updates: {
+          load: change.updates.load.trim(),
+          reps: change.updates.reps.trim(),
+          rpe: change.updates.rpe.trim(),
+        },
+      }));
+
+      const revert = progression.patchProgressionExercises(cleanedChanges);
+      const results = await Promise.all(
+        cleanedChanges.map(async (change) => {
+          const saved = await coachMutations.saveExerciseFields(
+            change.exerciseId,
+            change.updates,
+            { reloadOnError: false },
+          );
+          return { exerciseId: change.exerciseId, saved };
+        }),
+      );
+
+      const failedIds = results
+        .filter((result) => !result.saved)
+        .map((result) => result.exerciseId);
+
+      if (failedIds.length === 0) return;
+      revert(failedIds);
+    },
+    [coachMutations.saveExerciseFields, progression.patchProgressionExercises],
+  );
+
   const handleProgressionSaveCell = useCallback(
     async (
       exerciseId: string,
       updates: { load: string; reps: string; rpe: string },
     ) => {
-      const cleaned = {
-        load: updates.load.trim(),
-        reps: updates.reps.trim(),
-        rpe: updates.rpe.trim(),
-      };
-      const revert = progression.patchProgressionExercise(exerciseId, cleaned);
-      const saved = await coachMutations.saveExerciseFields(exerciseId, cleaned, {
-        reloadOnError: false,
-      });
-
-      if (!saved) {
-        revert();
-      }
+      await handleProgressionSaveCells([{ exerciseId, updates }]);
     },
-    [coachMutations.saveExerciseFields, progression.patchProgressionExercise],
+    [handleProgressionSaveCells],
   );
 
   const programWeekPageViewProps = buildProgramWeekPageViewProps({
@@ -1279,7 +1343,11 @@ export default function ProgramWeekPageProvider() {
     offlineSyncSyncing: offlineSync.syncing,
     offlineSyncOnline: offlineSync.isOnline,
     onRetryOfflineSync: offlineSync.retry,
-    onDismissOfflineSync: offlineSync.dismiss,
+    onDismissOfflineSync: () => {
+      offlineSync.dismiss();
+      // Revert optimistic/offline local set UI to whatever is stored online.
+      void athleteLogging.loadVisibleAthleteSetInputs();
+    },
     templateApplyOpen,
     setTemplateApplyOpen,
     planningAthleteId,
@@ -1312,6 +1380,7 @@ export default function ProgramWeekPageProvider() {
     progressionBlocks: navBlocks,
     progressionWeeksByBlock: weeksByBlock,
     onProgressionSaveCell: handleProgressionSaveCell,
+    onProgressionSaveCells: handleProgressionSaveCells,
     athleteLogging,
     coachMutations,
     onAddExtraExercise: isAthleteView ? addAthleteExtraExercise : undefined,

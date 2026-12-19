@@ -27,6 +27,27 @@ import { readAthleteProgramHrefSession } from "@/lib/programEntrySessionCache";
 import { queryKeys } from "@/lib/queryKeys";
 import { getRealSupabase } from "@/lib/supabaseClient";
 
+const OFFLINE_PREFETCH_TTL_MS = 10 * 60_000;
+
+function shouldRunOfflinePrefetch(userId: string) {
+  if (typeof window === "undefined") return false;
+  const nav = navigator as Navigator & { connection?: { saveData?: boolean } };
+  if (nav.connection?.saveData) return false;
+
+  try {
+    const key = `lc-offline-prefetch-at:${userId}`;
+    const last = Number(window.sessionStorage.getItem(key) || "0");
+    if (Number.isFinite(last) && Date.now() - last < OFFLINE_PREFETCH_TTL_MS) {
+      return false;
+    }
+    window.sessionStorage.setItem(key, String(Date.now()));
+  } catch {
+    // ignore sessionStorage errors
+  }
+
+  return true;
+}
+
 function scheduleIdlePrefetch(callback: () => void) {
   if (typeof window === "undefined") return;
 
@@ -75,7 +96,6 @@ export function usePrefetchAppData(
           prefetchAthleteCoachChatPreview(queryClient, userId),
           prefetchNotificationCount(queryClient, userId, role),
           prefetchChatOverview(queryClient, userId, role),
-          void import("@/components/chat/ChatApp"),
         ]);
 
         void prefetchAthleteProfile(userId);
@@ -89,19 +109,23 @@ export function usePrefetchAppData(
             userId,
             role,
           });
-          const parsed = parseProgramWeekHref(href);
-          if (parsed) {
-            void cacheAllWeeksForBlock(parsed.blockId, { userId, role });
-          }
         }
 
-        // Always cache the athlete's full program locally for offline use.
-        void prefetchAthleteProgramsForOffline(userId, { userId, role });
-
         scheduleIdlePrefetch(() => {
+          void import("@/components/chat/ChatApp");
           void import("@/app/kennisbank/page");
           void import("@/app/statistics/page");
-          void import("@/app/leaderboard/page");
+
+          if (shouldRunOfflinePrefetch(userId)) {
+            if (href && href !== "/programs") {
+              const parsed = parseProgramWeekHref(href);
+              if (parsed) {
+                void cacheAllWeeksForBlock(parsed.blockId, { userId, role });
+              }
+            }
+            // Cache the athlete's full program locally for offline use off the critical path.
+            void prefetchAthleteProgramsForOffline(userId, { userId, role });
+          }
         });
 
         return;
@@ -114,11 +138,13 @@ export function usePrefetchAppData(
           prefetchCoachCalendarEvents(queryClient, userId),
           prefetchCoachTodos(queryClient, userId, role),
           prefetchTeamEngagementScore(queryClient, userId, role),
-          void import("@/components/chat/ChatApp"),
-          void import("@/app/programs/page"),
         ]);
 
         scheduleIdlePrefetch(() => {
+          void import("@/components/chat/ChatApp");
+          void import("@/app/programs/page");
+          void import("@/app/athletes/page");
+
           void (async () => {
             const athletes = await loadCoachProgramAthletes(userId);
             queryClient.setQueryData(
@@ -149,24 +175,31 @@ export function usePrefetchAppData(
                   userId,
                   role,
                 });
-                const parsed = parseProgramWeekHref(href);
+              }
+            }
+
+            if (shouldRunOfflinePrefetch(userId)) {
+              if (lastAthleteId) {
+                const href = getCachedAthleteProgramHref(
+                  queryClient,
+                  lastAthleteId,
+                  userId,
+                );
+                const parsed = href ? parseProgramWeekHref(href) : null;
                 if (parsed) {
                   void cacheAllWeeksForBlock(parsed.blockId, { userId, role });
                 }
               }
+
+              // Cache every athlete program locally for offline coaching.
+              void prefetchAllCoachProgramsForOffline(userId, {
+                userId,
+                role,
+                prioritizeAthleteIds: lastAthleteId ? [lastAthleteId] : [],
+                concurrency: 2,
+              });
             }
-
-            // Cache every athlete program locally for offline coaching.
-            void prefetchAllCoachProgramsForOffline(userId, {
-              userId,
-              role,
-              prioritizeAthleteIds: lastAthleteId ? [lastAthleteId] : [],
-              concurrency: 2,
-            });
           })();
-
-          void import("@/app/athletes/page");
-          void import("@/app/agenda/page");
         });
       }
     })();

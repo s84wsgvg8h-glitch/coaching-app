@@ -232,10 +232,6 @@ export const storageMultipartAbortSchema = z.object({
   objectKey: z.string().min(1).max(1024),
 });
 
-export const openipfLeaderboardSchema = z.object({
-  names: z.array(z.string().min(1).max(200)).max(12).optional(),
-});
-
 export const exerciseLibraryCategorySchema = z.object({
   name: z.string().min(1).max(200),
   parentId: z.string().uuid().nullable().optional(),

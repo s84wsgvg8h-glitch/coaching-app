@@ -1,5 +1,5 @@
 import { supabase } from "@/lib/supabaseClient";
-import { getNavLinks } from "@/lib/navigation";
+import { flattenNavLinks, getNavLinks } from "@/lib/navigation";
 import { isCoachLikeRole } from "@/lib/authRoles";
 import { getDemoPages } from "@/lib/demo/demoPages";
 import { getDemoPersona, isDemoMode } from "@/lib/demo/demoMode";
@@ -330,7 +330,7 @@ export function buildCommandItems(
   programs: CommandProgramRow[],
   athleteProgramHref: string | null,
 ): CommandItem[] {
-  const nav = getNavLinks(role || "").map((item) => ({
+  const nav = flattenNavLinks(getNavLinks(role || "")).map((item) => ({
     id: item.href,
     label: item.title,
     hint: item.description,
@@ -399,7 +399,7 @@ export function buildCommandItems(
         {
           id: "qa-competition",
           label: "Nieuwe wedstrijd",
-          href: "/wedstrijd-kalender",
+          href: "/vereniging",
           group: "Snelle acties",
         },
       ]
@@ -444,7 +444,7 @@ export function buildCommandItems(
         { id: "/programs-nav", label: "Programma's", href: "/programs", group: "Pagina's" },
         { id: "/meet-week", label: "Meet-week", href: "/meet-week", group: "Pagina's" },
         { id: "/betalingen", label: "Betalingen", href: "/betalingen", group: "Pagina's" },
-        { id: "/agenda", label: "Agenda", href: "/agenda", group: "Pagina's" },
+        { id: "/vereniging", label: "Vereniging", href: "/vereniging", group: "Pagina's" },
       ]
     : [];
 
@@ -459,12 +459,6 @@ export function buildCommandItems(
           { id: "/kennisbank-athlete", label: "Kennisbank", href: "/kennisbank", group: "Pagina's" },
           { id: "/meet-week", label: "Meet-week", href: "/meet-week", group: "Pagina's" },
           { id: "/merch", label: "Merch", href: "/merch", group: "Pagina's" },
-          {
-            id: "/leaderboard-athlete",
-            label: "Leaderboard",
-            href: "/leaderboard",
-            group: "Pagina's",
-          },
           { id: "/doelen", label: "Doelen", href: "/doelen", group: "Pagina's" },
         ]
       : [];

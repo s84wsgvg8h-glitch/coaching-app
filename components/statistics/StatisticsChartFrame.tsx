@@ -42,6 +42,8 @@ type StatisticsChartFrameProps = {
   overlayExclude?: ChartOverlayMetric[];
   chartMode?: E1rmChartMode;
   onChartModeChange?: (mode: E1rmChartMode) => void;
+  /** Rendered below block band footer (e.g. external chart legend). */
+  postAxisFooter?: ReactNode;
 };
 
 function BlockSpanFooter({ data }: { data: StatisticsAxisPoint[] }) {
@@ -106,6 +108,7 @@ export default function StatisticsChartFrame({
   overlayExclude = [],
   chartMode,
   onChartModeChange,
+  postAxisFooter,
 }: StatisticsChartFrameProps) {
   const [hovered, setHovered] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -251,6 +254,7 @@ export default function StatisticsChartFrame({
 
       <div className={heightClass}>{children}</div>
       <BlockSpanFooter data={axisData} />
+      {postAxisFooter}
     </div>
   );
 }
