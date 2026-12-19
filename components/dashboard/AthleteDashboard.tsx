@@ -17,6 +17,7 @@ import FillTodayCta from "@/components/dashboard/FillTodayCta";
 import AthleteTodosHabitsWidget from "@/components/dashboard/AthleteTodosHabitsWidget";
 import AthleteDashboardKpiRow from "@/components/dashboard/AthleteDashboardKpiRow";
 import { dashboardFirstName } from "@/lib/dashboardGreeting";
+import HenkAccountSwitch from "@/components/dashboard/HenkAccountSwitch";
 
 const widgetFallback = () => (
   <div className="min-h-[6rem] animate-pulse rounded-2xl bg-app-surface" />
@@ -84,6 +85,9 @@ export default function AthleteDashboard({
           <div className="athlete-dashboard-mobile-stage">
             <div className="athlete-dashboard-mobile-hero">
               <p className="athlete-dashboard-mobile-greeting">Hey {firstName} 👋</p>
+              <div className="mt-2 flex justify-center">
+                <HenkAccountSwitch />
+              </div>
               <div className="athlete-dashboard-mobile-hero-actions">
                 <div className="athlete-dashboard-bento-cta">
                   <FillTodayCta
