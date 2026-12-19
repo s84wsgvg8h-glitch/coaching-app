@@ -16,6 +16,7 @@ import AthleteOverviewDesktopRow, {
   AthleteOverviewTableHead,
 } from "@/components/coach/AthleteOverviewStackCard";
 import { supabase } from "@/lib/supabaseClient";
+import { useAuth } from "@/components/AuthProvider";
 import { isAdminRole, isCoachLikeRole } from "@/lib/authRoles";
 import {
   formatPaymentPrice,
@@ -112,6 +113,7 @@ export default function AthleteOverviewPanel({
 }: AthleteOverviewPanelProps = {}) {
   const router = useRouter();
   const confirm = useConfirm();
+  const { userId: authUserId, role: authRole, loading: authLoading } = useAuth();
   const { message: toastMessage, showToast, clearToast } = useToast();
   const [coachId, setCoachId] = useState("");
   const [coachRole, setCoachRole] = useState("");
@@ -331,46 +333,39 @@ export default function AthleteOverviewPanel({
   }
 
   useEffect(() => {
-    async function init() {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
-      if (!user) {
-        window.location.href = "/login";
-        return;
-      }
-
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", user.id)
-        .single();
-
-      if (!isCoachLikeRole(profile?.role)) {
-        window.location.href = "/dashboard";
-        return;
-      }
-
-      setCoachId(user.id);
-      setCoachRole(profile?.role || "");
-
-      if (isCoachLikeRole(profile?.role || "")) {
-        void loadTotalAthleteIncome(user.id, profile?.role || "").then(
-          (result) => {
-            setTotalIncome(result.total);
-          },
-        );
-        void reloadArchived(user.id);
-      }
-
-      await reloadPending(user.id, profile?.role || "");
-      setScoresLoading(true);
-      await reloadRows(user.id, profile?.role || "");
+    if (authLoading) return;
+    if (!authUserId) {
+      window.location.href = "/login";
+      return;
     }
 
-    void init();
-  }, []);
+    if (!isCoachLikeRole(authRole)) {
+      window.location.href = "/dashboard";
+      return;
+    }
+
+    let cancelled = false;
+
+    async function init(viewerId: string, viewerRole: string) {
+      setCoachId(viewerId);
+      setCoachRole(viewerRole);
+
+      void loadTotalAthleteIncome(viewerId, viewerRole).then((result) => {
+        if (!cancelled) setTotalIncome(result.total);
+      });
+      void reloadArchived(viewerId);
+
+      await reloadPending(viewerId, viewerRole);
+      if (cancelled) return;
+      setScoresLoading(true);
+      await reloadRows(viewerId, viewerRole);
+    }
+
+    void init(authUserId, authRole);
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, authRole, authUserId]);
 
   const avgFillScore = useMemo(() => {
     if (rows.length === 0) return 0;

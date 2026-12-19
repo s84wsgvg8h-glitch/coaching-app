@@ -1,4 +1,4 @@
-import { getNavLinks, type NavLink } from "@/lib/navigation";
+import { flattenNavLinks, getNavLinks, type NavLink } from "@/lib/navigation";
 
 export type ChatToolItem = {
   id: string;
@@ -31,7 +31,7 @@ export function parseToolsCommand(message: string) {
 }
 
 export function buildAppToolItems(role: string, pendingCount = 0): ChatToolItem[] {
-  return getNavLinks(role, pendingCount, 0)
+  return flattenNavLinks(getNavLinks(role, pendingCount, 0))
     .filter((link) => link.href !== "/chat")
     .map((link: NavLink) => ({
       id: `app:${link.href}`,

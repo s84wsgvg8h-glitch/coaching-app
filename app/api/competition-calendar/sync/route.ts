@@ -5,6 +5,16 @@ import {
   fetchKnkfCalendarEvents,
   syncKnkfEventsToSupabase,
 } from "@/lib/knkfCalendarSync";
+import { syncKnkfNominationsToSupabase } from "@/lib/knkfNominationsSync";
+
+async function runFullKnkfSync(
+  db: NonNullable<Awaited<ReturnType<typeof assertCoachLikeOrCron>>["db"]>,
+) {
+  const events = await fetchKnkfCalendarEvents();
+  const calendar = await syncKnkfEventsToSupabase(db, events);
+  const nominations = await syncKnkfNominationsToSupabase(db, events);
+  return { ...calendar, nominations };
+}
 
 export async function POST(request: Request) {
   let triggeredBy: string | null = null;
@@ -22,8 +32,7 @@ export async function POST(request: Request) {
     supabaseClient = access.db;
     triggeredBy = access.cron ? null : access.userId;
 
-    const events = await fetchKnkfCalendarEvents();
-    const result = await syncKnkfEventsToSupabase(access.db, events);
+    const result = await runFullKnkfSync(access.db);
 
     await insertCalendarSyncLog(access.db, {
       triggeredBy,
@@ -85,8 +94,7 @@ export async function GET(request: Request) {
         });
       }
 
-      const events = await fetchKnkfCalendarEvents();
-      const result = await syncKnkfEventsToSupabase(access.db, events);
+      const result = await runFullKnkfSync(access.db);
 
       await insertCalendarSyncLog(access.db, {
         triggeredBy,

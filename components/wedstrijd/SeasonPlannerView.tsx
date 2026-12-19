@@ -55,6 +55,8 @@ export default function SeasonPlannerView({
     today.setMonth(today.getMonth() + monthOffset);
     const keys = new Set<string>();
 
+    // Always include the current month window so empty months stay readable,
+    // but never force a multi-column layout — stack everything vertically.
     for (let i = 0; i < 3; i += 1) {
       const d = new Date(today.getFullYear(), today.getMonth() + i, 1);
       keys.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
@@ -64,7 +66,7 @@ export default function SeasonPlannerView({
       keys.add(monthKey(comp.start_date));
     }
 
-    return [...keys].sort().slice(0, 3);
+    return [...keys].sort();
   }, [competitions, monthOffset]);
 
   const competitionsByMonth = useMemo(() => {
@@ -73,6 +75,9 @@ export default function SeasonPlannerView({
       const key = monthKey(comp.start_date);
       if (!map.has(key)) map.set(key, []);
       map.get(key)!.push(comp);
+    }
+    for (const [, list] of map) {
+      list.sort((a, b) => a.start_date.localeCompare(b.start_date));
     }
     return map;
   }, [competitions]);
@@ -87,7 +92,7 @@ export default function SeasonPlannerView({
   }, [assignments]);
 
   return (
-    <div className="grid gap-4 md:grid-cols-3">
+    <div className="flex min-w-0 flex-col gap-4 overflow-x-hidden">
       {months.map((month) => {
         const label = new Date(`${month}-01T12:00:00`).toLocaleDateString(
           "nl-NL",
@@ -96,14 +101,14 @@ export default function SeasonPlannerView({
         const monthComps = competitionsByMonth.get(month) || [];
 
         return (
-          <div key={month} className="ui-panel p-4">
+          <section key={month} className="min-w-0">
             <h3 className="text-[13px] font-semibold capitalize text-app-text">
               {label}
             </h3>
             {monthComps.length === 0 ? (
-              <p className="mt-3 text-[12px] text-app-muted">Geen wedstrijden</p>
+              <p className="mt-2 text-[12px] text-app-muted">Geen wedstrijden</p>
             ) : (
-              <ul className="mt-3 space-y-2.5">
+              <ul className="mt-2.5 space-y-2.5">
                 {monthComps.map((comp) => {
                   const rows = assignmentsByCompetition.get(comp.id) || [];
                   const status = competitionStatus(rows.length);
@@ -114,7 +119,7 @@ export default function SeasonPlannerView({
                       className="rounded-xl border border-app-border bg-app-surface-muted p-3 transition hover:border-app-border-strong hover:bg-app-surface-hover"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <p className="text-[13px] font-semibold text-app-text">
+                        <p className="min-w-0 text-[13px] font-semibold text-app-text">
                           {comp.naam}
                         </p>
                         <span className={`ui-badge shrink-0 ${status.variant}`}>
@@ -148,7 +153,7 @@ export default function SeasonPlannerView({
                 })}
               </ul>
             )}
-          </div>
+          </section>
         );
       })}
     </div>

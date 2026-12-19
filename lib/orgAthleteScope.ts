@@ -7,22 +7,55 @@ export type CoachOrgContext = {
   organizationId: string | null;
 };
 
+const ORG_CONTEXT_TTL_MS = 60_000;
+const orgContextCache = new Map<
+  string,
+  { loadedAt: number; value: CoachOrgContext | null }
+>();
+const orgContextInflight = new Map<string, Promise<CoachOrgContext | null>>();
+
 export async function loadCoachOrgContext(
   coachId: string,
 ): Promise<CoachOrgContext | null> {
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role, organization_id")
-    .eq("id", coachId)
-    .single();
+  const cached = orgContextCache.get(coachId);
+  if (cached && Date.now() - cached.loadedAt < ORG_CONTEXT_TTL_MS) {
+    return cached.value;
+  }
 
-  if (!profile) return null;
+  const inflight = orgContextInflight.get(coachId);
+  if (inflight) return inflight;
 
-  return {
-    coachId,
-    role: profile.role || "",
-    organizationId: profile.organization_id ?? null,
-  };
+  const promise = (async () => {
+    const { data: profile } = await supabase
+      .from("profiles")
+      .select("role, organization_id")
+      .eq("id", coachId)
+      .single();
+
+    const value = profile
+      ? {
+          coachId,
+          role: profile.role || "",
+          organizationId: profile.organization_id ?? null,
+        }
+      : null;
+
+    orgContextCache.set(coachId, { loadedAt: Date.now(), value });
+    return value;
+  })().finally(() => {
+    orgContextInflight.delete(coachId);
+  });
+
+  orgContextInflight.set(coachId, promise);
+  return promise;
+}
+
+export function invalidateCoachOrgContext(coachId?: string) {
+  if (coachId) {
+    orgContextCache.delete(coachId);
+    return;
+  }
+  orgContextCache.clear();
 }
 
 /** Apply org/coach scoping to a profiles query. Admin sees all. */

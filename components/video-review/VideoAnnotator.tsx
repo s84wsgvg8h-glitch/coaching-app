@@ -71,7 +71,7 @@ export default function VideoAnnotator({ videoUrl, className = "" }: VideoAnnota
   return (
     <div className={`space-y-2 ${className}`}>
       <div className="relative overflow-hidden rounded-xl bg-black">
-        <video ref={videoRef} src={videoUrl} controls className="w-full" />
+        <video ref={videoRef} src={videoUrl} controls preload="metadata" className="w-full" />
         <canvas
           ref={canvasRef}
           className="pointer-events-auto absolute inset-0 h-full w-full touch-none"

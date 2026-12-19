@@ -2,9 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import AppShell from "@/components/AppShell";
+import { useAuth } from "@/components/AuthProvider";
 import CollapsibleFilterSidebar from "@/components/ui/CollapsibleFilterSidebar";
 import { PageContainer, PageHeader, Panel } from "@/components/ui/design-system";
-import { supabase } from "@/lib/supabaseClient";
 import { isAthleteRole, isCoachLikeRole } from "@/lib/authRoles";
 import {
   deleteExerciseLibraryCategory,
@@ -68,6 +68,7 @@ function setCompactDragImage(event: React.DragEvent, label: string) {
 }
 
 export default function ExerciseLibraryPage() {
+  const { userId: authUserId, role: authRole, loading: authLoading } = useAuth();
   const [userId, setUserId] = useState("");
   const [role, setRole] = useState("");
   const [items, setItems] = useState<ExerciseLibraryItem[]>([]);
@@ -100,34 +101,25 @@ export default function ExerciseLibraryPage() {
   }, []);
 
   useEffect(() => {
-    async function load() {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+    if (authLoading) return;
 
-      if (!user) {
+    async function load() {
+      if (!authUserId) {
         window.location.href = "/login";
         return;
       }
 
-      setUserId(user.id);
+      setUserId(authUserId);
+      setRole(authRole || "");
 
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", user.id)
-        .single();
-
-      setRole(profile?.role || "");
-
-      if (isAthleteRole(profile?.role)) {
+      if (isAthleteRole(authRole)) {
         window.location.href = "/programs";
         return;
       }
 
       setHiddenBuiltinCategories(loadHiddenExerciseLibraryCategories());
 
-      const coachView = isCoachLikeRole(profile?.role);
+      const coachView = isCoachLikeRole(authRole);
       const [loadedItems, loadedCategories] = await Promise.all([
         loadExerciseLibraryItems(coachView),
         loadExerciseLibraryCategories(),
@@ -138,7 +130,7 @@ export default function ExerciseLibraryPage() {
     }
 
     void load();
-  }, []);
+  }, [authLoading, authRole, authUserId]);
 
   const filteredItems = useMemo(() => {
     return items.filter((item) => itemMatchesCategoryFilter(item, categoryFilter));

@@ -2,11 +2,14 @@
 
 import { Bell } from "lucide-react";
 import { Suspense, useEffect, useState } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
 import { useLocale } from "@/components/LocaleProvider";
 import { isCoachLikeRole } from "@/lib/authRoles";
-import { isProfileOpen } from "@/lib/athleteProfileNavigation";
+import {
+  getProfileSectionTitle,
+  isProfileOpen,
+} from "@/lib/athleteProfileNavigation";
 import PageBackButton from "@/components/ui/PageBackButton";
 import {
   ShellHeaderActionAvatar,
@@ -15,7 +18,7 @@ import {
 } from "@/components/ui/ShellHeaderActionChip";
 import {
   dashboardFirstName,
-  formatDashboardGreetingTitle,
+  getDashboardGreeting,
 } from "@/lib/dashboardGreeting";
 import { getPageTitle } from "@/lib/navigation";
 import { useNotificationCount } from "@/hooks/useNotificationCount";
@@ -29,6 +32,16 @@ type ShellTopBarProps = {
   mobileProfileOpen?: boolean;
   onProfileToggle?: () => void;
 };
+
+function ProfileSectionTopBarTitle() {
+  const searchParams = useSearchParams();
+  const { t } = useLocale();
+  const title = getProfileSectionTitle(searchParams.get("section"), t);
+
+  return (
+    <h1 className="shell-topbar-page-title truncate lg:hidden">{title}</h1>
+  );
+}
 
 export default function ShellTopBar({
   onSearchClick: _onSearchClick,
@@ -87,24 +100,21 @@ export default function ShellTopBar({
         showCoachPageTitle ? " shell-topbar--page-title" : ""
       }${className ? ` ${className}` : ""}`}
     >
-      <div className="shell-topbar-inner">
+      <div className="shell-topbar-inner relative">
         <div className="shell-topbar-leading flex min-w-0 items-center gap-1.5">
-          {showCoachPageTitle && pageTitle ? (
+          {isMobileProfilePage ? (
+            <Suspense fallback={null}>
+              <ProfileSectionTopBarTitle />
+            </Suspense>
+          ) : showCoachPageTitle && pageTitle ? (
             <h1 className="shell-topbar-page-title truncate">{pageTitle}</h1>
-          ) : !isCoachDashboard &&
-            !isAthleteDashboard &&
-            !isMobileProfilePage ? (
+          ) : !isCoachDashboard && !isAthleteDashboard ? (
             <Suspense fallback={null}>
               <PageBackButton variant="topbar" />
             </Suspense>
           ) : null}
-          {isMobileProfilePage ? (
-            <h1 className="shell-topbar-athlete-title truncate">
-              {t("profile.title")}
-            </h1>
-          ) : null}
           {isAthleteDashboard ? (
-            <div className="shell-topbar-dashboard-greeting shell-topbar-athlete-greeting min-w-0">
+            <div className="shell-topbar-dashboard-greeting shell-topbar-athlete-greeting min-w-0 hidden lg:block">
               <p className="shell-topbar-dashboard-greeting-title shell-topbar-athlete-greeting-hey">
                 Hey {firstName} 👋
               </p>
@@ -113,11 +123,18 @@ export default function ShellTopBar({
           {isCoachDashboard ? (
             <div className="shell-topbar-dashboard-greeting min-w-0 lg:hidden">
               <p className="shell-topbar-dashboard-greeting-title">
-                {formatDashboardGreetingTitle(fullName)}
+                {getDashboardGreeting()}, {firstName} 👋
               </p>
             </div>
           ) : null}
         </div>
+
+        {/* Portal target for page-owned center controls (e.g. /data athlete select). */}
+        <div
+          id="shell-topbar-center"
+          data-shell-topbar-center=""
+          className="pointer-events-none absolute left-1/2 top-1/2 z-10 flex max-w-[min(16rem,calc(100%-9.5rem))] -translate-x-1/2 -translate-y-1/2 justify-center [&>*]:pointer-events-auto"
+        />
 
         <div className="shell-topbar-actions">
           <ShellHeaderActionButton

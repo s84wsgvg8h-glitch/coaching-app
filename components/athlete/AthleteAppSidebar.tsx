@@ -13,14 +13,13 @@ import {
   MessageCircle,
   Settings,
   Shirt,
-  Trophy,
   Video,
 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
+import LimitlessLogo from "@/components/brand/LimitlessLogo";
 import { useAthleteTrainingHref } from "@/hooks/useAthleteProgramEntry";
-import { getUnreadMessageCount } from "@/lib/chatUnread";
+import { useNotificationCount } from "@/hooks/useNotificationCount";
 import { isActiveNavPath } from "@/lib/navigation";
-import { useEffect, useState } from "react";
 
 type SidebarLink = {
   href: string;
@@ -36,18 +35,11 @@ export default function AthleteAppSidebar() {
     userId,
     role === "atleet" && Boolean(userId),
   );
-  const [chatUnread, setChatUnread] = useState(0);
-
-  useEffect(() => {
-    if (!userId) return;
-    let cancelled = false;
-    void getUnreadMessageCount(userId).then((count) => {
-      if (!cancelled) setChatUnread(count);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [userId]);
+  const { data: chatUnread = 0 } = useNotificationCount(
+    userId,
+    role || "",
+    role === "atleet" && Boolean(userId),
+  );
 
   if (role !== "atleet" || !userId) return null;
 
@@ -106,11 +98,6 @@ export default function AthleteAppSidebar() {
       icon: <Video className="h-[18px] w-[18px]" strokeWidth={1.75} />,
     },
     {
-      href: "/leaderboard",
-      label: "Leaderboard",
-      icon: <Trophy className="h-[18px] w-[18px]" strokeWidth={1.75} />,
-    },
-    {
       href: "/merch",
       label: "Merch",
       icon: <Shirt className="h-[18px] w-[18px]" strokeWidth={1.75} />,
@@ -120,10 +107,7 @@ export default function AthleteAppSidebar() {
   return (
     <aside className="athlete-app-sidebar coach-app-sidebar coach-app-sidebar--pinned hidden lg:flex">
       <div className="coach-app-sidebar-brand">
-        <span className="coach-app-sidebar-brand-mark" aria-hidden="true">
-          A
-        </span>
-        <span className="coach-app-sidebar-brand-text">Limitless</span>
+        <LimitlessLogo className="w-full max-w-full" />
       </div>
 
       <nav className="coach-app-sidebar-nav" aria-label="Athlete navigatie">

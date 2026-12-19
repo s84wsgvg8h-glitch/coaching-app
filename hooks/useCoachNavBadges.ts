@@ -46,7 +46,7 @@ async function loadCoachNavBadgesFromCache(
     }),
     queryClient.fetchQuery({
       queryKey: queryKeys.notificationCount(userId, role),
-      queryFn: () => getUnreadMessageCount(userId),
+      queryFn: () => getUnreadMessageCount(userId, role),
       staleTime: ATHLETE_QUERY_STALE_MS,
     }),
     isAdmin

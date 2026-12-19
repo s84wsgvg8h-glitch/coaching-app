@@ -10,6 +10,7 @@ import CoachCockpitHeader from "@/components/dashboard/CoachCockpitHeader";
 import AthleteDashboard from "@/components/dashboard/AthleteDashboard";
 import CoachMobileDashboardSearch from "@/components/dashboard/CoachMobileDashboardSearch";
 import CoachNextWeekProgramsWidget from "@/components/dashboard/CoachNextWeekProgramsWidget";
+import CoachVerenigingTodosWidget from "@/components/dashboard/CoachVerenigingTodosWidget";
 import { isCoachLikeRole } from "@/lib/authRoles";
 import type { CoachDashboardMetrics } from "@/lib/coachDashboardFeed";
 
@@ -133,8 +134,9 @@ export default function DashboardPage() {
       programHref={athleteProgramHref}
       programLoading={
         isAthlete &&
-        programEntryQuery.isFetching &&
-        Boolean(programEntryQuery.data)
+        programEntryQuery.isPending &&
+        !programEntryQuery.data &&
+        !athleteProgramHref
       }
       hasProgram={athleteHasProgram}
     />
@@ -147,6 +149,9 @@ export default function DashboardPage() {
         <div className="dashboard-cockpit-col dashboard-cockpit-col--center">
           <CoachCockpitHeader fullName={fullName} />
           <div className="dashboard-cockpit-search-row">
+            <div className="dashboard-cockpit-left-todos">
+              <CoachVerenigingTodosWidget coachId={userId} />
+            </div>
             <CoachMobileDashboardSearch variant="embedded" />
             <CoachNextWeekProgramsWidget coachId={userId} role={role} />
           </div>
@@ -184,6 +189,9 @@ export default function DashboardPage() {
     <AppShell contentClassName="app-page-content dashboard-page-content px-2 md:px-3 lg:px-4">
       {isCoach ? (
         <>
+          <div className="mb-3 space-y-3 lg:hidden">
+            <CoachVerenigingTodosWidget coachId={userId} />
+          </div>
           <CoachMobileDashboardSearch />
           {coachContent}
         </>

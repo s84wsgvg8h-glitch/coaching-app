@@ -11,7 +11,10 @@ import {
   type E1rmChartMode,
   type E1rmChartPoint,
 } from "@/lib/statisticsE1rm";
-import type { LiftVariantFilter } from "@/lib/statisticsLiftCatalog";
+import {
+  TONNAGE_LIFT_VARIANT_FILTER,
+  type LiftVariantFilter,
+} from "@/lib/statisticsLiftCatalog";
 
 export type ChartOverlayMetric =
   | "none"
@@ -97,7 +100,7 @@ function overlayValuesByWeekKey(
       input.setRows,
       lift,
       input.mode,
-      input.variantFilter || "competition",
+      input.variantFilter || TONNAGE_LIFT_VARIANT_FILTER,
     ).map((point) => [point.weekKey, point.value]),
   );
 }

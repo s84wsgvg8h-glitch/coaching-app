@@ -211,7 +211,8 @@ export default function ProgramWeekOverlays({
           </p>
           {!offlineSyncSyncing && offlineSyncOnline ? (
             <p className="mt-0.5 text-[11px] leading-snug text-amber-100/75">
-              Tik op opnieuw proberen of negeer als alles al is opgeslagen.
+              Tik op opnieuw proberen. Negeer wist lokale offline sets — bevestig
+              eerst.
             </p>
           ) : null}
           <div className="mt-2 flex gap-2">
@@ -225,7 +226,16 @@ export default function ProgramWeekOverlays({
             </button>
             <button
               type="button"
-              onClick={onDismissOfflineSync}
+              onClick={() => {
+                if (
+                  !window.confirm(
+                    "Offline wijzigingen negeren? Niet-gesynchroniseerde sets gaan verloren en het scherm wordt teruggezet naar wat er online staat.",
+                  )
+                ) {
+                  return;
+                }
+                onDismissOfflineSync();
+              }}
               disabled={offlineSyncSyncing}
               className="min-h-[36px] rounded-xl border border-amber-500/25 px-3 py-1.5 text-xs font-semibold text-amber-100/90 disabled:opacity-50"
             >

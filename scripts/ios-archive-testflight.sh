@@ -54,6 +54,7 @@ xcodebuild \
   -configuration Release \
   -destination "generic/platform=iOS" \
   -archivePath "$ARCHIVE_PATH" \
+  -allowProvisioningUpdates \
   archive \
   DEVELOPMENT_TEAM="${DEVELOPMENT_TEAM:-SPYUTSUQV7}" \
   2>&1 | tee /tmp/lc-xcodebuild-archive.log | tail -40

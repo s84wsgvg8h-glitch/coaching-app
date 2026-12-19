@@ -13,7 +13,7 @@ import { athleteQueryDefaults } from "@/lib/queryOptions";
 
 async function fetchNotificationCount(userId: string, role: string) {
   if (isCoachLikeRole(role)) {
-    return getUnreadMessageCount(userId);
+    return getUnreadMessageCount(userId, role);
   }
   return getAthleteNotificationCount(userId);
 }

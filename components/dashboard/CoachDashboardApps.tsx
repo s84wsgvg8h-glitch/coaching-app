@@ -4,12 +4,10 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import {
   BookOpen,
-  CalendarDays,
   ClipboardList,
   LineChart,
   MessageCircle,
   Shirt,
-  Trophy,
   Users,
   Library,
 } from "lucide-react";
@@ -83,28 +81,10 @@ export default function CoachDashboardApps({
       tone: "from-amber-500/20 to-amber-500/5 text-amber-300",
     },
     {
-      href: "/agenda",
-      label: "Agenda",
-      icon: <CalendarDays className="h-[16.5px] w-[16.5px]" strokeWidth={1.8} />,
-      tone: "from-rose-500/20 to-rose-500/5 text-rose-300",
-    },
-    {
-      href: "/wedstrijd-kalender",
-      label: "Wedstrijden",
-      icon: <CalendarDays className="h-[16.5px] w-[16.5px]" strokeWidth={1.8} />,
-      tone: "from-orange-500/20 to-orange-500/5 text-orange-300",
-    },
-    {
       href: "/data",
       label: "Data",
       icon: <LineChart className="h-[16.5px] w-[16.5px]" strokeWidth={1.8} />,
       tone: "from-cyan-500/20 to-cyan-500/5 text-cyan-300",
-    },
-    {
-      href: "/leaderboard",
-      label: "Leaderboard",
-      icon: <Trophy className="h-[16.5px] w-[16.5px]" strokeWidth={1.8} />,
-      tone: "from-yellow-500/20 to-yellow-500/5 text-yellow-300",
     },
     {
       href: "/oefeningenbibliotheek",

@@ -382,6 +382,29 @@ export async function loadAthleteIntakeResponse(
   };
 }
 
+export async function loadAthleteIntakeResponsesBatch(
+  athleteIds: string[],
+): Promise<Map<string, AthleteIntakeResponse>> {
+  const result = new Map<string, AthleteIntakeResponse>();
+  if (athleteIds.length === 0) return result;
+
+  const { data, error } = await supabase
+    .from("athlete_intake_responses")
+    .select("*")
+    .in("athlete_id", athleteIds);
+
+  if (error || !data) return result;
+
+  for (const row of data) {
+    result.set(row.athlete_id as string, {
+      ...row,
+      answers: (row.answers || {}) as Record<string, string>,
+    });
+  }
+
+  return result;
+}
+
 async function syncIntakeProfileFields(
   athleteId: string,
   answers: Record<string, string>,

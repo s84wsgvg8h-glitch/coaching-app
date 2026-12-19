@@ -145,7 +145,7 @@ export default function ChatSwipeReplyRow({
       </div>
       <div
         ref={contentRef}
-        className={`w-full max-w-full ${animating ? "transition-transform duration-200 ease-out" : ""}`}
+        className={`w-fit max-w-full ${animating ? "transition-transform duration-200 ease-out" : ""}`}
         style={{ transform: offset > 0 ? `translateX(${offset}px)` : undefined }}
       >
         {children}

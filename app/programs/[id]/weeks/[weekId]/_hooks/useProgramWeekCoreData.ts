@@ -225,9 +225,12 @@ export function useProgramWeekCoreData({
   }
 
   function getOwnerAthleteId() {
-    return (
-      athleteId || currentBlock?.athlete_id || (role === "atleet" ? userId : "")
-    );
+    // Athletes must always write/read their own rows (auth uid), never a
+    // stale ?athlete= query param or block athlete_id from another profile.
+    if (role === "atleet") {
+      return userId || authUserId || "";
+    }
+    return athleteId || currentBlock?.athlete_id || "";
   }
 
   async function loadExercisesForDays(loadedDays: ProgramDay[]) {

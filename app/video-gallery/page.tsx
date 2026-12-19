@@ -3,11 +3,13 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { PageContainer, PageHeader, Panel } from "@/components/ui/design-system";
-import AthleteProgressTabs from "@/components/data/AthleteProgressTabs";
+import Link from "next/link";
+import { ChevronLeft } from "lucide-react";
 import CollapsibleFilterSidebar from "@/components/ui/CollapsibleFilterSidebar";
 import SearchInput from "@/components/ui/SearchInput";
 import ExerciseVideoBadge from "@/components/ExerciseVideoBadge";
 import { supabase } from "@/lib/supabaseClient";
+import { useAuth } from "@/components/AuthProvider";
 import { deferEffectUpdate } from "@/lib/deferEffectUpdate";
 
 type Athlete = {
@@ -115,7 +117,7 @@ export default function VideoGalleryPage() {
 }
 
 function VideoGalleryPageInner() {
-  const [userId, setUserId] = useState("");
+  const { userId: authUserId, role: authRole, profile: authProfile, loading: authLoading } = useAuth();
   const [isAthleteViewer, setIsAthleteViewer] = useState(false);
 
   const [athletes, setAthletes] = useState<Athlete[]>([]);
@@ -146,6 +148,7 @@ function VideoGalleryPageInner() {
   const [videoTransforms, setVideoTransforms] = useState<Record<string, VideoTransform>>({});
 
   const compareVideoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
+  const requestedThumbnailIdsRef = useRef<Set<string>>(new Set());
   const dragStateRef = useRef<{
     slot: CompareSlot;
     videoId: string;
@@ -155,36 +158,19 @@ function VideoGalleryPageInner() {
     baseY: number;
   } | null>(null);
 
-  async function loadProfileAndAthletes() {
+  async function loadProfileAndAthletes(viewerId: string, viewerRole: string, viewerName: string) {
     setLoading(true);
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      window.location.href = "/login";
-      return;
-    }
-
-    setUserId(user.id);
-
-    const { data: myProfile } = await supabase
-      .from("profiles")
-      .select("role, full_name")
-      .eq("id", user.id)
-      .single();
-
-    if (myProfile?.role === "atleet") {
+    if (viewerRole === "atleet") {
       setIsAthleteViewer(true);
       setAthletes([
         {
-          id: user.id,
-          full_name: myProfile.full_name || "Atleet",
-          role: myProfile.role,
+          id: viewerId,
+          full_name: viewerName || "Atleet",
+          role: viewerRole,
         },
       ]);
-      setSelectedAthleteId(user.id);
+      setSelectedAthleteId(viewerId);
       setLoading(false);
       return;
     }
@@ -484,12 +470,12 @@ function VideoGalleryPageInner() {
   }
 
   async function captureFirstFrame(video: AthleteVideo) {
-    if (!video.video_url || thumbnailByVideoId[video.id]) return;
+    if (!video.video_url) return;
 
+    const element = document.createElement("video");
     try {
-      const element = document.createElement("video");
       element.crossOrigin = "anonymous";
-      element.preload = "auto";
+      element.preload = "metadata";
       element.muted = true;
       element.playsInline = true;
       element.src = video.video_url;
@@ -529,17 +515,32 @@ function VideoGalleryPageInner() {
       }));
     } catch {
       // Als browser/CORS thumbnail blokkeert, blijft zwarte fallback zichtbaar.
+    } finally {
+      element.pause();
+      element.removeAttribute("src");
+      element.load();
     }
   }
 
   useEffect(() => {
+    if (authLoading) return;
+    if (!authUserId) {
+      window.location.href = "/login";
+      return;
+    }
+
     deferEffectUpdate(() => {
-      void loadProfileAndAthletes();
+      void loadProfileAndAthletes(
+        authUserId,
+        authRole,
+        authProfile?.full_name || "Atleet",
+      );
     });
-  }, []);
+  }, [authLoading, authProfile?.full_name, authRole, authUserId]);
 
   useEffect(() => {
     if (!selectedAthleteId) return;
+    requestedThumbnailIdsRef.current.clear();
     deferEffectUpdate(() => {
       void loadWeekFilters(selectedAthleteId);
       void loadVideos(selectedAthleteId);
@@ -547,12 +548,39 @@ function VideoGalleryPageInner() {
   }, [selectedAthleteId]);
 
   useEffect(() => {
-    videos.slice(0, 24).forEach((video) => {
-      if (video.video_url && !thumbnailByVideoId[video.id]) {
-        void captureFirstFrame(video);
+    const queue = videos
+      .slice(0, 24)
+      .filter(
+        (video) =>
+          Boolean(video.video_url) &&
+          !requestedThumbnailIdsRef.current.has(video.id),
+      );
+
+    if (queue.length === 0) return;
+
+    queue.forEach((video) => requestedThumbnailIdsRef.current.add(video.id));
+    let cancelled = false;
+    let index = 0;
+
+    async function worker() {
+      while (!cancelled && index < queue.length) {
+        const video = queue[index];
+        index += 1;
+        if (video) {
+          await captureFirstFrame(video);
+        }
       }
-    });
-  }, [videos, thumbnailByVideoId]);
+    }
+
+    const workers = Array.from({ length: Math.min(2, queue.length) }, () =>
+      worker(),
+    );
+    void Promise.all(workers);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [videos]);
 
   function cleanValue(value: string | null | undefined) {
     return (value || "").toString().trim();
@@ -1221,11 +1249,17 @@ function VideoGalleryPageInner() {
           {isAthleteViewer ? (
             <div className="mb-4">
               <PageHeader
-                eyebrow="Voortgang"
-                title="Voortgang & video's"
-                description="Bekijk je statistieken en trainingsvideo's."
+                title="Video's"
+                actions={
+                  <Link
+                    href="/data"
+                    className="app-focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-sm font-semibold text-app-muted transition hover:bg-app-surface-hover hover:text-app-text"
+                  >
+                    <ChevronLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    Statistieken
+                  </Link>
+                }
               />
-              <AthleteProgressTabs active="video" />
             </div>
           ) : null}
           {galleryInner}

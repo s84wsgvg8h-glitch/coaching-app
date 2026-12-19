@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import LimitlessLogo from "@/components/brand/LimitlessLogo";
 
 type AuthShellProps = {
   title: string;
@@ -19,9 +20,7 @@ export default function AuthShell({
     <main className="auth-shell relative flex h-full min-h-0 w-full flex-col items-center justify-center overflow-y-auto overscroll-contain px-4 py-6 pb-safe sm:min-h-[100dvh] sm:py-8">
       <div className="auth-shell-glow pointer-events-none" aria-hidden="true" />
       <div className="ui-auth-card animate-fade-in w-full max-w-[420px]">
-        <p className="text-[12px] font-medium tracking-wide text-app-accent">
-          Limitless Coaching
-        </p>
+        <LimitlessLogo className="mb-1" />
         <h1 className="mt-2 text-[1.75rem] font-semibold tracking-tight text-app-text">
           {title}
         </h1>

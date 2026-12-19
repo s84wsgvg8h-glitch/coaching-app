@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
 import { getPageTitle } from "@/lib/navigation";
@@ -27,7 +27,6 @@ function formatTopBarDate() {
 
 export default function AppTopBar({ onSearchClick }: AppTopBarProps) {
   const pathname = usePathname();
-  const router = useRouter();
   const { profile, role, userId } = useAuth();
   const [chatUnreadCount, setChatUnreadCount] = useState(0);
   const pageTitle = getPageTitle(pathname, role);
@@ -60,10 +59,6 @@ export default function AppTopBar({ onSearchClick }: AppTopBarProps) {
       );
     };
   }, [pathname, userId]);
-
-  function openAgenda() {
-    router.push("/agenda");
-  }
 
   return (
     <header
@@ -100,15 +95,10 @@ export default function AppTopBar({ onSearchClick }: AppTopBarProps) {
           ⌕
         </button>
 
-        <button
-          type="button"
-          onClick={openAgenda}
-          className="ui-pill-meta hidden items-center gap-1.5 px-3 py-1.5 text-[12px] text-app-muted transition hover:border-app-border-strong hover:text-app-text md:inline-flex app-focus-ring"
-          aria-label="Open agenda"
-        >
+        <span className="ui-pill-meta hidden items-center gap-1.5 px-3 py-1.5 text-[12px] text-app-muted md:inline-flex">
           <span aria-hidden="true">📅</span>
           <span>{formatTopBarDate()}</span>
-        </button>
+        </span>
 
         <Link
           href="/chat"

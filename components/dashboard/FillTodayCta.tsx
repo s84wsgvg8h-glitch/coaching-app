@@ -27,35 +27,22 @@ function AthleteMobileTrainingCta({
   disabled?: boolean;
   onClick?: () => void;
 }) {
-  const content = (
-    <>
-      <div className="athlete-dashboard-hero-card-header">
-        <p className="athlete-dashboard-hero-title">
-          Log je training van vandaag
-        </p>
-      </div>
-      <span className="athlete-dashboard-hero-action">
-        <span>Vandaag invullen</span>
-        <ChevronRight className="h-4 w-4 shrink-0 opacity-90" aria-hidden="true" />
-      </span>
-    </>
-  );
+  const className =
+    "athlete-dashboard-hero-action athlete-dashboard-hero-action--standalone app-focus-ring";
 
   if (disabled) {
     return (
-      <span className="athlete-dashboard-hero-card athlete-dashboard-hero-card--training athlete-dashboard-hero-card--disabled">
-        {content}
+      <span className={`${className} athlete-dashboard-hero-card--disabled`}>
+        <span>Training van vandaag invullen</span>
+        <ChevronRight className="h-4 w-4 shrink-0 opacity-90" aria-hidden="true" />
       </span>
     );
   }
 
   return (
-    <Link
-      href={href || "/programs"}
-      className="athlete-dashboard-hero-card athlete-dashboard-hero-card--training app-focus-ring"
-      onClick={onClick}
-    >
-      {content}
+    <Link href={href || "/programs"} className={className} onClick={onClick}>
+      <span>Training van vandaag invullen</span>
+      <ChevronRight className="h-4 w-4 shrink-0 opacity-90" aria-hidden="true" />
     </Link>
   );
 }
@@ -110,12 +97,7 @@ export default function FillTodayCta({
   if (variant === "athlete") {
     if (programLoading) {
       if (showMobile) {
-        return (
-          <div
-            className="athlete-dashboard-hero-card athlete-dashboard-hero-card--training athlete-dashboard-hero-card--loading animate-pulse"
-            aria-hidden="true"
-          />
-        );
+        return <AthleteMobileTrainingCta disabled />;
       }
       if (showDesktop) {
         return (

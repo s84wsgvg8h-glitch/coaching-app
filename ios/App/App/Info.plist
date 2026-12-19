@@ -59,6 +59,10 @@
 	<string>Limitless Coaching heeft toegang tot je fotobibliotheek nodig om foto&apos;s en video&apos;s te uploaden.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Limitless Coaching kan media opslaan in je fotobibliotheek wanneer je dat kiest.</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Limitless Coaching leest je dagelijkse stappen uit Apple Health om je activiteit in de app te tonen.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>Limitless Coaching schrijft geen gezondheidsgegevens naar Apple Health; deze toestemming is vereist door iOS.</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 </dict>

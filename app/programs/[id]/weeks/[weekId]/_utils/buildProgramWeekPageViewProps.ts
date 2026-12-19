@@ -115,6 +115,12 @@ export type BuildProgramWeekPageViewPropsInput = {
     exerciseId: string,
     updates: { load: string; reps: string; rpe: string },
   ) => void | Promise<void>;
+  onProgressionSaveCells: (
+    changes: Array<{
+      exerciseId: string;
+      updates: { load: string; reps: string; rpe: string };
+    }>,
+  ) => void | Promise<void>;
   athleteLogging: AthleteLoggingApi;
   coachMutations: CoachMutationsApi;
   onAddExtraExercise?: (
@@ -291,6 +297,7 @@ export function buildProgramWeekPageViewProps(
     openVideoRecorder: input.openVideoRecorder,
     updateAthleteSetLocal: athleteLogging.updateAthleteSetLocal,
     saveAthleteSetField: athleteLogging.saveAthleteSetField,
+    isAthleteSetFieldGhost: athleteLogging.isAthleteSetFieldGhost,
     handleAthleteSetArrowNavigation: athleteLogging.handleAthleteSetArrowNavigation,
     copyAthleteSetToNextRow: athleteLogging.copyAthleteSetToNextRow,
     deleteAthleteSetVideo: athleteLogging.deleteAthleteSetVideo,
@@ -335,6 +342,7 @@ export function buildProgramWeekPageViewProps(
     progressionBlocks: input.progressionBlocks,
     progressionWeeksByBlock: input.progressionWeeksByBlock,
     onProgressionSaveCell: input.onProgressionSaveCell,
+    onProgressionSaveCells: input.onProgressionSaveCells,
     onPullToRefresh: input.onPullToRefresh,
   };
 }

@@ -7,12 +7,36 @@ import { CHAT_UNREAD_CHANGED_EVENT } from "@/lib/chatUnread";
 import { queryKeys } from "@/lib/queryKeys";
 import { athleteQueryDefaults } from "@/lib/queryOptions";
 
+type QueryClient = ReturnType<typeof useQueryClient>;
+
+/**
+ * Loads the chat list. When a list is already cached this is a background
+ * refetch, so the contact/group directory from the last minute is reused and
+ * only the message previews are refreshed.
+ */
+export function fetchChatOverview(
+  queryClient: QueryClient,
+  userId: string,
+  role: string,
+) {
+  const hasCachedOverview = Boolean(
+    queryClient.getQueryData<ChatOverviewData>(
+      queryKeys.chatOverview(userId, role),
+    ),
+  );
+
+  return loadChatOverview(userId, role, {
+    skipUnreadCounts: true,
+    reuseDirectory: hasCachedOverview,
+  });
+}
+
 export function useChatOverview(userId: string, role: string, enabled = true) {
   const queryClient = useQueryClient();
 
   const query = useQuery({
     queryKey: queryKeys.chatOverview(userId, role),
-    queryFn: () => loadChatOverview(userId, role, { skipUnreadCounts: true }),
+    queryFn: () => fetchChatOverview(queryClient, userId, role),
     enabled: enabled && Boolean(userId && role),
     initialData: () =>
       userId && role
@@ -27,9 +51,12 @@ export function useChatOverview(userId: string, role: string, enabled = true) {
     if (!userId || !role) return;
 
     function handleUnreadChanged() {
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.chatOverview(userId, role),
-      });
+      // Never restart a list load that is already running: opening a thread
+      // marks it as read, which would otherwise cancel the first list fetch.
+      void queryClient.invalidateQueries(
+        { queryKey: queryKeys.chatOverview(userId, role) },
+        { cancelRefetch: false },
+      );
     }
 
     window.addEventListener(CHAT_UNREAD_CHANGED_EVENT, handleUnreadChanged);
@@ -41,13 +68,13 @@ export function useChatOverview(userId: string, role: string, enabled = true) {
 }
 
 export function prefetchChatOverview(
-  queryClient: ReturnType<typeof useQueryClient>,
+  queryClient: QueryClient,
   userId: string,
   role: string,
 ) {
   return queryClient.prefetchQuery({
     queryKey: queryKeys.chatOverview(userId, role),
-    queryFn: () => loadChatOverview(userId, role, { skipUnreadCounts: true }),
+    queryFn: () => fetchChatOverview(queryClient, userId, role),
     ...athleteQueryDefaults,
   });
 }

@@ -80,12 +80,24 @@ export default function AppShellContentFrame({
     <>
       {notificationPanel}
       <div className={shellClass}>
+        {/*
+          Mount ShellTopBar once. Duplicating it for mobile/desktop wrappers
+          created two #shell-topbar-center nodes; getElementById hit the
+          hidden mobile copy and portals (e.g. /data athlete select) vanished.
+        */}
         {hideMobileTopBar ? (
-          <div className="mobile-safe-top bg-app-bg lg:hidden" aria-hidden="true" />
+          <>
+            <div
+              className="mobile-safe-top bg-app-bg lg:hidden"
+              aria-hidden="true"
+            />
+            {topBar ? (
+              <div className="hidden shrink-0 lg:block">{topBar}</div>
+            ) : null}
+          </>
         ) : topBar ? (
-          <div className="mobile-page-shell__header lg:hidden">{topBar}</div>
+          <div className="mobile-page-shell__header shrink-0">{topBar}</div>
         ) : null}
-        {topBar ? <div className="hidden shrink-0 lg:block">{topBar}</div> : null}
         <div ref={bodyRef} className={bodyClass}>
           {bodyInner}
         </div>

@@ -108,7 +108,7 @@ export function buildFocusRows(
       id: "competitions-fallback",
       label: "Komende wedstrijden",
       detail: `${metrics.competitionsThisWeek} deze week gepland`,
-      href: "/wedstrijd-kalender",
+      href: "/vereniging",
       priority: "medium",
       count: metrics.competitionsThisWeek,
     });

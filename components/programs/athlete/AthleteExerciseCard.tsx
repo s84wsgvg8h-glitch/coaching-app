@@ -1,5 +1,6 @@
 "use client";
 
+import type { KeyboardEvent } from "react";
 import { Play, Trash2 } from "lucide-react";
 import AthleteChoiceVariationBadge from "@/components/programs/week/AthleteChoiceVariationBadge";
 import type { ExerciseLibraryItem } from "@/lib/exerciseLibrary";
@@ -49,11 +50,22 @@ export default function AthleteExerciseCard({
   onDelete,
   deleting = false,
 }: AthleteExerciseCardProps) {
+  function handleCardKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    onOpen();
+  }
+
   return (
     <div
-      className={`athlete-program-exercise ${isSelected ? "is-selected" : ""} ${
-        isExtra ? "is-extra" : ""
-      }`}
+      role="button"
+      tabIndex={0}
+      onClick={onOpen}
+      onKeyDown={handleCardKeyDown}
+      aria-label={`${name} invullen`}
+      className={`athlete-program-exercise app-focus-ring ${
+        isSelected ? "is-selected" : ""
+      } ${isExtra ? "is-extra" : ""}`}
     >
       {hasLibraryVideo ? (
         <button
@@ -67,13 +79,9 @@ export default function AthleteExerciseCard({
         >
           <Play className="h-3.5 w-3.5 fill-current" />
         </button>
-      ) : (
-        <div className="athlete-program-exercise-play is-disabled" aria-hidden="true">
-          <Play className="h-3.5 w-3.5 opacity-30" />
-        </div>
-      )}
+      ) : null}
 
-      <button type="button" onClick={onOpen} className="athlete-program-exercise-main">
+      <div className="athlete-program-exercise-main">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <p className="athlete-program-exercise-name text-app-text">{name}</p>
@@ -114,7 +122,7 @@ export default function AthleteExerciseCard({
             <StatCell label="isRPE" value={irpe} />
           </div>
         </div>
-      </button>
+      </div>
 
       {isExtra && onDelete ? (
         <button

@@ -358,8 +358,6 @@ textarea {
 .chat-card,
 .chat-card-elevated,
 .chat-sheet,
-.chat-menu-dropdown,
-.chat-attach-menu,
 .apple-group,
 .ui-todo-row,
 .dashboard-app-icon {
@@ -1464,6 +1462,35 @@ html:not(.dark) .ui-icon-btn:hover {
   z-index: 2;
 }
 
+@layer components {
+  .limitless-logo {
+    display: block;
+    width: min(100%, 15rem);
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    line-height: 0;
+  }
+
+  .limitless-logo__img {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    height: auto;
+    aspect-ratio: 1024 / 157;
+    object-fit: contain;
+    object-position: left center;
+    pointer-events: none;
+    user-select: none;
+  }
+
+  html.dark .limitless-logo__img--on-light,
+  html:not(.dark) .limitless-logo__img--on-dark {
+    display: none;
+  }
+}
+
 .ui-auth-card {
   position: relative;
   border-radius: var(--radius-xl);
@@ -2260,8 +2287,11 @@ textarea:not(.coach-program-inline-notes-input):focus {
 .chat-menu-dropdown {
   overflow: hidden;
   border-radius: var(--radius-lg);
+  border: 1px solid var(--app-border);
+  background: var(--app-surface-elevated);
   box-shadow:
-    var(--glass-surface-shadow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    0 0 0 1px rgba(0, 0, 0, 0.12),
     0 12px 40px rgba(0, 0, 0, 0.28);
 }
 
@@ -2404,6 +2434,12 @@ textarea:not(.coach-program-inline-notes-input):focus {
   min-width: 180px;
   overflow: hidden;
   border-radius: var(--radius-lg);
+  border: 1px solid var(--app-border);
+  background: var(--app-surface-elevated);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    0 0 0 1px rgba(0, 0, 0, 0.12),
+    0 12px 40px rgba(0, 0, 0, 0.28);
 }
 
 .chat-list-name {

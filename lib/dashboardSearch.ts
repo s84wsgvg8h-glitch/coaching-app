@@ -1,5 +1,5 @@
 import { isCoachLikeRole } from "@/lib/authRoles";
-import { getNavLinks } from "@/lib/navigation";
+import { flattenNavLinks, getNavLinks } from "@/lib/navigation";
 import {
   CHAT_SLASH_COMMANDS,
   type ChatSlashCommand,
@@ -25,7 +25,7 @@ export function buildDashboardSearchItems(
   pendingCount = 0,
   athletes: Array<{ id: string; full_name: string | null }> = [],
 ): DashboardSearchItem[] {
-  const pages: DashboardSearchItem[] = getNavLinks(role, pendingCount, 0).map(
+  const pages: DashboardSearchItem[] = flattenNavLinks(getNavLinks(role, pendingCount, 0)).map(
     (link) => ({
       id: `page:${link.href}`,
       title: link.title,

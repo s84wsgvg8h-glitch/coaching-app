@@ -13,16 +13,19 @@ import {
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
+  BarChart3,
   BellOff,
   Camera,
-  Check,
-  CheckCheck,
+  ChevronDown,
+  ClipboardList,
   Home,
-  Megaphone,
+  Image as ImageIcon,
+  ImagePlus,
   MessageCircle,
   MoreVertical,
   Pin,
   Plus,
+  Search,
   SendHorizontal,
   Users,
   X,
@@ -32,10 +35,14 @@ import { useAuth } from "@/components/AuthProvider";
 import { supabase } from "@/lib/supabaseClient";
 import {
   hydrateChatOverviewUnreadCounts,
-  loadChatOverview,
+  invalidateChatDirectoryCache,
+  loadChatContactsWithUnread,
+  loadChatGroupsWithUnread,
+  loadConversationSettingsMap,
   type ChatOverviewData,
 } from "@/lib/chatOverviewLoader";
-import { useChatOverview } from "@/hooks/useChatOverview";
+import { fetchChatOverview, useChatOverview } from "@/hooks/useChatOverview";
+import { useChatThreadHistoryBinding } from "@/hooks/useChatThreadHistoryBinding";
 import { queryKeys } from "@/lib/queryKeys";
 import { athleteQueryDefaults } from "@/lib/queryOptions";
 import { deferEffectUpdate } from "@/lib/deferEffectUpdate";
@@ -43,10 +50,7 @@ import { useChatKeyboardViewport } from "@/hooks/useChatKeyboardViewport";
 import AppShell from "@/components/AppShell";
 import {
   createChatGroup,
-  getGroupUnreadCount,
-  loadChatGroupMemberNames,
   loadChatGroupMemberProfiles,
-  loadUserChatGroups,
   markGroupAsRead,
   type ChatGroupListItem,
 } from "@/lib/chatGroups";
@@ -66,12 +70,20 @@ import {
 import {
   getChatMediaFileType,
   insertChatMediaMessage,
+  splitChatMediaSelection,
   uploadChatAudio,
-  uploadChatMedia,
 } from "@/lib/chatMedia";
-import { toStorageMetadata } from "@/lib/storage/types";
 import {
-  getUnreadCountForConversation,
+  resolveChatMediaSrc,
+  withVideoPosterFrame,
+} from "@/lib/chatLocalMedia";
+import {
+  pendingUploadToMessage,
+  useChatMediaUploads,
+} from "@/hooks/useChatMediaUploads";
+import ChatPendingMediaOverlay from "@/components/chat/ChatPendingMediaOverlay";
+import type { ChatMediaComposerItem } from "@/components/chat/ChatMediaComposer";
+import {
   markConversationAsRead,
   notifyChatUnreadChanged,
 } from "@/lib/chatUnread";
@@ -97,15 +109,10 @@ import ChatConversationMenu from "@/components/chat/ChatConversationMenu";
 import ChatVoiceMessage from "@/components/chat/ChatVoiceMessage";
 import ChatVoiceRecorder from "@/components/chat/ChatVoiceRecorder";
 import { loadAthleteProgramPosition } from "@/lib/athleteProgramContext";
-import { isAdminRole, isCoachLikeRole } from "@/lib/authRoles";
+import { isCoachLikeRole } from "@/lib/authRoles";
 import {
-  loadDirectMessagePreviews,
-  loadGroupMessagePreviews,
-} from "@/lib/chatConversationPreviews";
-import {
-  loadDirectMessagesAll,
+  loadChatMessageById,
   loadDirectMessagesRecent,
-  loadGroupMessagesAll,
   loadGroupMessagesRecent,
 } from "@/lib/chatMessageLoader";
 import {
@@ -119,6 +126,11 @@ import {
   resolveChatMessages,
   setCachedChatMessages,
 } from "@/lib/chatMessageCache";
+import {
+  mergeMessagesById,
+  mergeOverviewEntries,
+  upsertMessage,
+} from "@/lib/chatMessageList";
 import { saveChatReturnRoute, saveChatEntryReturn } from "@/lib/chatNavigation";
 import {
   searchMessagesGlobally,
@@ -153,10 +165,6 @@ import {
   subscribeToTyping,
   type TypingPayload,
 } from "@/lib/chatTyping";
-import {
-  isMessageReadByPeer,
-  loadPeerReadState,
-} from "@/lib/chatReadState";
 import ChatSlashCommandMenu from "@/components/chat/ChatSlashCommandMenu";
 import {
   buildAiAssistantMessageBody,
@@ -236,8 +244,8 @@ const ChatCoachAgendaOverviewPanel = dynamic(
   () => import("@/components/chat/ChatCoachAgendaOverviewPanel"),
   { ssr: false },
 );
-const ChatBroadcastModal = dynamic(
-  () => import("@/components/chat/ChatBroadcastModal"),
+const ChatCoachFormModal = dynamic(
+  () => import("@/components/forms/ChatCoachFormModal"),
   { ssr: false },
 );
 const ChatMediaCapture = dynamic(
@@ -265,54 +273,9 @@ const PollDetailsPanel = dynamic(
   { ssr: false },
 );
 
-type OverviewEntry = {
-  id: string;
-  unreadCount?: number;
-  lastMessage?: string | null;
-  lastMessageSender?: string | null;
-  lastMessageTime?: string | null;
-};
-
-function mergeOverviewEntries<T extends OverviewEntry>(current: T[], incoming: T[]) {
-  if (current.length === 0) return incoming;
-  const previousById = new Map(current.map((item) => [item.id, item]));
-  return incoming.map((item) => {
-    const previous = previousById.get(item.id);
-    if (!previous) return item;
-    const previousIsNewer =
-      Boolean(previous.lastMessageTime) &&
-      (!item.lastMessageTime ||
-        new Date(previous.lastMessageTime!).getTime() >
-          new Date(item.lastMessageTime).getTime());
-    return {
-      ...item,
-      unreadCount: previous.unreadCount ?? item.unreadCount,
-      ...(previousIsNewer
-        ? {
-            lastMessage: previous.lastMessage,
-            lastMessageSender: previous.lastMessageSender,
-            lastMessageTime: previous.lastMessageTime,
-          }
-        : {}),
-    };
-  });
-}
-
-function upsertMessage(list: ChatMessage[], message: ChatMessage) {
-  const index = list.findIndex((item) => item.id === message.id);
-  if (index === -1) return [...list, message];
-  const next = list.slice();
-  next[index] = { ...list[index], ...message };
-  return next;
-}
-
-function mergeMessagesById(base: ChatMessage[], incoming: ChatMessage[]) {
-  const byId = new Map(base.map((item) => [item.id, item]));
-  for (const item of incoming) byId.set(item.id, { ...byId.get(item.id), ...item });
-  return Array.from(byId.values()).sort(
-    (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
-  );
-}
+/** Start loading older messages when the user scrolls this close to the top. */
+const LOAD_OLDER_SCROLL_THRESHOLD = 240;
+const CONTACT_PROFILE_SELECT = "id, full_name, role, avatar_url, coach_id";
 
 export default function ChatAppClient() {
   const router = useRouter();
@@ -358,17 +321,22 @@ export default function ChatAppClient() {
   const isBootstrapping =
     bootstrapping || (overviewQuery.isPending && !overviewQuery.data);
   const [switchingConversation, setSwitchingConversation] = useState(false);
-  const [userId, setUserId] = useState("");
-  const [userRole, setUserRole] = useState("");
-  const [userName, setUserName] = useState("");
+  // Identity comes straight from the auth session, so an opened thread never
+  // has to wait for the chat list before it can load.
+  const userId = !authLoading && authUserId && authRole ? authUserId : "";
+  const userRole = userId ? authRole : "";
+  const userName = userId ? authProfile?.full_name || "" : "";
   const [contacts, setContacts] = useState<ChatProfile[]>([]);
   const [groups, setGroups] = useState<ChatGroupListItem[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const messagesLatestRef = useRef<ChatMessage[]>([]);
+  messagesLatestRef.current = messages;
   const [activeContact, setActiveContact] = useState<ChatProfile | null>(null);
   const [activeGroup, setActiveGroup] = useState<ChatGroupListItem | null>(null);
   const [message, setMessage] = useState("");
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [listSearchExpanded, setListSearchExpanded] = useState(false);
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [newGroupName, setNewGroupName] = useState("");
   const [selectedGroupMemberIds, setSelectedGroupMemberIds] = useState<string[]>([]);
@@ -380,13 +348,34 @@ export default function ChatAppClient() {
     Record<string, { name: string; avatar_url: string | null }>
   >({});
   const [mediaCaptureOpen, setMediaCaptureOpen] = useState(false);
-  const [pendingMediaFile, setPendingMediaFile] = useState<File | null>(null);
+  const [mediaComposer, setMediaComposer] = useState<{
+    key: string;
+    files: File[];
+  } | null>(null);
   const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [mediaDragActive, setMediaDragActive] = useState(false);
+  const mediaDragDepthRef = useRef(0);
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
+  const [unseenIncomingCount, setUnseenIncomingCount] = useState(0);
+  const activeCacheKeyRef = useRef("");
+  const mediaUploads = useChatMediaUploads({
+    userId,
+    onSent: (sentMessage, upload) => {
+      if (getCachedChatMessages(upload.cacheKey)) {
+        appendCachedChatMessage(upload.cacheKey, sentMessage);
+      }
+      if (upload.cacheKey === activeCacheKeyRef.current) {
+        setMessages((current) => upsertMessage(current, sentMessage));
+      }
+    },
+    onFailed: (upload) => {
+      showAppToast(upload.error || "Versturen mislukt");
+    },
+  });
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
-  const [broadcastOpen, setBroadcastOpen] = useState(false);
+  const [coachFormOpen, setCoachFormOpen] = useState(false);
   const [newChatMenuOpen, setNewChatMenuOpen] = useState(false);
   const [typingIndicator, setTypingIndicator] = useState<TypingPayload | null>(null);
-  const [peerLastReadAt, setPeerLastReadAt] = useState<string | null>(null);
   const [slashCommandActiveIndex, setSlashCommandActiveIndex] = useState(0);
   const [conversationSettings, setConversationSettings] = useState<
     Record<string, ChatConversationSettings>
@@ -439,6 +428,25 @@ export default function ChatAppClient() {
   const messageTouchStartRef = useRef<{ x: number; y: number } | null>(null);
   const lastMessageTapRef = useRef<{ time: number; msgId: string } | null>(null);
   const switchConversationTokenRef = useRef(0);
+  const hydratedOverviewRef = useRef<ChatOverviewData | null>(null);
+  const pendingScrollMessageIdRef = useRef("");
+
+  const {
+    hasOlderMessages,
+    loadingOlderMessages,
+    loadOlderMessages,
+    loadFullHistory,
+    resetHistory,
+    markThreadHistory,
+  } = useChatThreadHistoryBinding({
+    userId,
+    activeUserId,
+    activeGroupId,
+    conversationSettings,
+    messages,
+    onMergedMessages: (merged) => applyMessagesPreservingScroll(merged),
+    syncReactions: (merged) => syncMessageReactions(merged),
+  });
 
   useEffect(() => {
     const media = window.matchMedia("(max-width: 1023px)");
@@ -469,8 +477,7 @@ export default function ChatAppClient() {
         cachedOverview ??
         (await queryClient.fetchQuery({
           queryKey: queryKeys.chatOverview(authUserId, authRole),
-          queryFn: () =>
-            loadChatOverview(authUserId, authRole, { skipUnreadCounts: true }),
+          queryFn: () => fetchChatOverview(queryClient, authUserId, authRole),
           ...athleteQueryDefaults,
         }));
 
@@ -479,9 +486,6 @@ export default function ChatAppClient() {
         return;
       }
 
-      setUserId(authUserId);
-      setUserRole(authRole);
-      setUserName(authProfile?.full_name || "");
       setConversationSettings(overview.settingsMap);
       setContacts((current) => mergeOverviewEntries(current, overview.contacts));
       setGroups((current) => mergeOverviewEntries(current, overview.groups));
@@ -496,13 +500,31 @@ export default function ChatAppClient() {
         );
       });
 
+      // Writing the hydrated counts back into the query cache re-runs this
+      // effect with that same object; its counts are already up to date.
+      if (overview === hydratedOverviewRef.current) return;
+
       void hydrateChatOverviewUnreadCounts(authUserId, overview).then(
-        (withUnread) => {
+        (hydrated) => {
           if (cancelled) return;
-          queryClient.setQueryData(
-            queryKeys.chatOverview(authUserId, authRole),
-            withUnread,
-          );
+          // The open thread is being read right now, so it never shows a badge
+          // even when the count was taken just before it was marked as read.
+          const { activeUserId: openPeerId, activeGroupId: openGroupId } =
+            realtimeStateRef.current;
+          const withUnread: ChatOverviewData = {
+            ...hydrated,
+            contacts: hydrated.contacts.map((contact) =>
+              contact.id === openPeerId ? { ...contact, unreadCount: 0 } : contact,
+            ),
+            groups: hydrated.groups.map((group) =>
+              group.id === openGroupId ? { ...group, unreadCount: 0 } : group,
+            ),
+          };
+          hydratedOverviewRef.current =
+            queryClient.setQueryData<ChatOverviewData>(
+              queryKeys.chatOverview(authUserId, authRole),
+              withUnread,
+            ) ?? null;
           setContacts((current) =>
             current.map((contact) => {
               const updated = withUnread.contacts.find((c) => c.id === contact.id);
@@ -523,7 +545,6 @@ export default function ChatAppClient() {
     authLoading,
     authUserId,
     authRole,
-    authProfile?.full_name,
     overviewQuery.data,
     overviewQuery.isPending,
     queryClient,
@@ -538,11 +559,11 @@ export default function ChatAppClient() {
 
   useEffect(() => {
     const athleteId = searchParams.get("athlete");
-    if (!athleteId || isBootstrapping) return;
+    if (!athleteId) return;
     if (pathname === `/chat/${athleteId}`) return;
 
     router.replace(`/chat/${athleteId}`);
-  }, [isBootstrapping, pathname, router, searchParams]);
+  }, [pathname, router, searchParams]);
 
   useEffect(() => {
     document.body.style.overflow = "hidden";
@@ -552,15 +573,21 @@ export default function ChatAppClient() {
   }, []);
 
   useEffect(() => {
-    if (!userId || isBootstrapping) return;
+    if (!userId) return;
 
+    // Runs as soon as the session is known. The thread loads its own peer or
+    // group details and recent messages in parallel with the chat list.
     isInitialScrollRef.current = true;
     shouldStickToBottomRef.current = true;
+    deferEffectUpdate(() => {
+      setShowJumpToBottom(false);
+      setUnseenIncomingCount(0);
+    });
     void switchConversation(activeRoute);
-  }, [activeRoute.id, activeRoute.type, userId, isBootstrapping]);
+  }, [activeRoute.id, activeRoute.type, userId]);
 
   useEffect(() => {
-    if (!userId || isBootstrapping) return;
+    if (!userId) return;
 
     let markTimer: number | null = null;
 
@@ -611,7 +638,7 @@ export default function ChatAppClient() {
       scheduleActiveMarkReadRef.current = () => {};
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [activeUserId, activeGroupId, userId, isBootstrapping]);
+  }, [activeUserId, activeGroupId, userId]);
 
   useEffect(() => {
     if (!userId) return;
@@ -635,14 +662,6 @@ export default function ChatAppClient() {
       const cacheKey = peerId
         ? getDirectChatCacheKey(userId, peerId)
         : getGroupChatCacheKey(groupId!);
-
-      if (peerId) {
-        void loadPeerReadState(peerId, userId).then((peerRead) => {
-          if (realtimeStateRef.current.activeUserId === peerId) {
-            setPeerLastReadAt(peerRead);
-          }
-        });
-      }
 
       const loader = peerId
         ? loadDirectMessagesRecent(userId, peerId)
@@ -722,20 +741,6 @@ export default function ChatAppClient() {
       unsubscribe?.();
     };
   }, [userId, userName, activeUserId, activeGroupId]);
-
-  useEffect(() => {
-    if (!activeUserId || !userId) {
-      deferEffectUpdate(() => setPeerLastReadAt(null));
-      return;
-    }
-
-    const interval = window.setInterval(() => {
-      if (document.visibilityState !== "visible") return;
-      void loadPeerReadState(activeUserId, userId).then(setPeerLastReadAt);
-    }, 4000);
-
-    return () => window.clearInterval(interval);
-  }, [activeUserId, userId]);
 
   useEffect(() => {
     if (activeUserId) {
@@ -832,9 +837,9 @@ export default function ChatAppClient() {
   });
 
   useEffect(() => {
-    if (isBootstrapping) return;
+    if (!userId) return;
     if (!activeUserId && !activeGroupId) return;
-    if (mediaCaptureOpen || broadcastOpen || pollCreateOpen || createGroupOpen) {
+    if (mediaCaptureOpen || coachFormOpen || pollCreateOpen || createGroupOpen) {
       return;
     }
 
@@ -846,9 +851,9 @@ export default function ChatAppClient() {
   }, [
     activeUserId,
     activeGroupId,
-    isBootstrapping,
+    userId,
     mediaCaptureOpen,
-    broadcastOpen,
+    coachFormOpen,
     pollCreateOpen,
     createGroupOpen,
   ]);
@@ -953,6 +958,38 @@ export default function ChatAppClient() {
       container.scrollHeight - container.scrollTop - container.clientHeight;
 
     shouldStickToBottomRef.current = distanceFromBottom < 120;
+
+    if (
+      container.scrollTop <= LOAD_OLDER_SCROLL_THRESHOLD &&
+      hasOlderMessages &&
+      !loadingOlderMessages
+    ) {
+      void loadOlderMessages();
+    }
+
+    const farFromBottom = distanceFromBottom > 320;
+    setShowJumpToBottom((current) =>
+      current === farFromBottom ? current : farFromBottom,
+    );
+    if (distanceFromBottom < 120) {
+      setUnseenIncomingCount((current) => (current === 0 ? current : 0));
+    }
+  }
+
+  function jumpToBottom() {
+    const container = messagesContainerRef.current;
+    setUnseenIncomingCount(0);
+    setShowJumpToBottom(false);
+    if (!container) return;
+
+    const distance =
+      container.scrollHeight - container.scrollTop - container.clientHeight;
+    if (distance > container.clientHeight * 1.5) {
+      forceScrollToBottom();
+      return;
+    }
+    shouldStickToBottomRef.current = true;
+    container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
   }
 
   async function syncMessageReactions(loadedMessages: ChatMessage[]) {
@@ -990,57 +1027,11 @@ export default function ChatAppClient() {
     settingsMap: Record<string, ChatConversationSettings> = {},
     blockedIds: string[] = [],
   ) {
-    const blockedSet = new Set(blockedIds);
-    let contactQuery = supabase.from("profiles").select("*");
-
-    if (isCoachLikeRole(role)) {
-      if (isAdminRole(role)) {
-        contactQuery = contactQuery
-          .eq("role", "coach")
-          .neq("id", currentUserId)
-          .order("full_name", { ascending: true });
-      } else {
-        contactQuery = contactQuery.eq("role", "atleet").order("full_name", {
-          ascending: true,
-        });
-        contactQuery = contactQuery.eq("coach_id", currentUserId);
-      }
-    } else {
-      contactQuery = contactQuery.eq("role", "coach").limit(1);
-    }
-
-    const { data: profiles } = await contactQuery;
-    const previews = await loadDirectMessagePreviews(currentUserId);
-
-    return Promise.all(
-      (profiles || [])
-        .filter((contact) => !blockedSet.has(contact.id))
-        .map(async (contact) => {
-        const lastMessage = previews.get(contact.id);
-        const preview = getMessagePreview(lastMessage, currentUserId);
-        const muted = Boolean(
-          settingsMap[getSettingsKey({ peerUserId: contact.id })]?.muted,
-        );
-        const unreadCount = await getUnreadCountForConversation(
-          currentUserId,
-          contact.id,
-          { muted },
-        );
-
-        return {
-          ...contact,
-          lastMessage: preview.text,
-          lastMessageSender:
-            preview.sender ||
-            (lastMessage
-              ? lastMessage.sender_id === currentUserId
-                ? "Jij"
-                : contact.full_name
-              : ""),
-          lastMessageTime: lastMessage?.created_at,
-          unreadCount,
-        };
-      }),
+    return loadChatContactsWithUnread(
+      currentUserId,
+      role,
+      settingsMap,
+      blockedIds,
     );
   }
 
@@ -1048,67 +1039,7 @@ export default function ChatAppClient() {
     currentUserId: string,
     settingsMap: Record<string, ChatConversationSettings> = {},
   ) {
-    const baseGroups = await loadUserChatGroups(currentUserId);
-    const previews = await loadGroupMessagePreviews(
-      baseGroups.map((group) => group.id),
-    );
-
-    const senderIds = Array.from(
-      new Set(
-        baseGroups
-          .map((group) => previews.get(group.id)?.sender_id)
-          .filter(
-            (senderId): senderId is string =>
-              Boolean(senderId) && senderId !== currentUserId,
-          ),
-      ),
-    );
-
-    let senderNames: Record<string, string> = {};
-
-    if (senderIds.length > 0) {
-      const { data: senderProfiles } = await supabase
-        .from("profiles")
-        .select("id, full_name")
-        .in("id", senderIds);
-
-      senderNames = Object.fromEntries(
-        (senderProfiles || []).map((profile) => [
-          profile.id,
-          profile.full_name || "Onbekend",
-        ]),
-      );
-    }
-
-    return Promise.all(
-      baseGroups.map(async (group) => {
-        const lastMessage = previews.get(group.id);
-        const senderName =
-          lastMessage && lastMessage.sender_id !== currentUserId
-            ? senderNames[lastMessage.sender_id] || "Onbekend"
-            : "";
-
-        const preview = getMessagePreview(
-          lastMessage,
-          currentUserId,
-          senderName,
-        );
-        const muted = Boolean(
-          settingsMap[getSettingsKey({ groupId: group.id })]?.muted,
-        );
-        const unreadCount = await getGroupUnreadCount(currentUserId, group.id, {
-          muted,
-        });
-
-        return {
-          ...group,
-          lastMessage: preview.text,
-          lastMessageSender: preview.sender || senderName || "Groep",
-          lastMessageTime: lastMessage?.created_at,
-          unreadCount,
-        };
-      }),
-    );
+    return loadChatGroupsWithUnread(currentUserId, settingsMap, contacts);
   }
 
   async function switchConversation(route: ReturnType<typeof getActiveChatRoute>) {
@@ -1140,8 +1071,9 @@ export default function ChatAppClient() {
       const clearedAt = conversationSettings[settingsKey]?.cleared_at;
 
       if (route.type === "direct") {
-        const contact = contacts.find((item) => item.id === route.id) || null;
-        setActiveContact(contact);
+        const listedContact =
+          contacts.find((item) => item.id === route.id) || null;
+        setActiveContact(listedContact);
         setActiveGroup(null);
         setGroupMemberNames({});
         setGroupMemberProfiles({});
@@ -1156,24 +1088,55 @@ export default function ChatAppClient() {
         const cacheKey = getDirectChatCacheKey(userId, route.id);
         const cached = getCachedChatMessages(cacheKey);
         if (cached?.length) {
-          setMessages(filterMessagesByClearedAt(cached, clearedAt));
+          const cachedVisible = filterMessagesByClearedAt(cached, clearedAt);
+          setMessages(cachedVisible);
+          markThreadHistory(cacheKey, cached, cachedVisible);
           isInitialScrollRef.current = true;
           setSwitchingConversation(false);
         } else {
           setMessages([]);
           setMessageReactions({});
+          resetHistory({ hasOlder: false, oldestCreatedAt: null });
         }
 
-        void loadPeerReadState(route.id, userId).then((peerRead) => {
-          if (isStaleSwitch()) return;
-          setPeerLastReadAt(peerRead);
-        });
+        const peerProfilePromise = listedContact
+          ? Promise.resolve(listedContact)
+          : supabase
+              .from("profiles")
+              .select(CONTACT_PROFILE_SELECT)
+              .eq("id", route.id)
+              .maybeSingle()
+              .then(({ data }) =>
+                data
+                  ? ({
+                      ...(data as ChatProfile),
+                      unreadCount: 0,
+                    } as ChatProfile)
+                  : null,
+              );
 
-        const loadedMessages = await resolveChatMessages(cacheKey, () =>
-          loadDirectMessagesRecent(userId, route.id),
-        );
+        const [peerContact, loadedMessages] = await Promise.all([
+          peerProfilePromise,
+          resolveChatMessages(cacheKey, () =>
+            loadDirectMessagesRecent(userId, route.id),
+          ),
+        ]);
 
         if (isStaleSwitch()) return;
+
+        if (peerContact) {
+          setActiveContact(peerContact);
+          setContacts((current) => {
+            if (current.some((item) => item.id === peerContact.id)) {
+              return current.map((item) =>
+                item.id === peerContact.id
+                  ? { ...item, ...peerContact, unreadCount: 0 }
+                  : item,
+              );
+            }
+            return [...current, { ...peerContact, unreadCount: 0 }];
+          });
+        }
 
         const filteredMessages = filterMessagesByClearedAt(
           loadedMessages,
@@ -1181,20 +1144,10 @@ export default function ChatAppClient() {
         );
         setCachedChatMessages(cacheKey, loadedMessages);
         setMessages(filteredMessages);
+        markThreadHistory(cacheKey, loadedMessages, filteredMessages);
         isInitialScrollRef.current = true;
         deferEffectUpdate(() => {
           void syncMessageReactions(filteredMessages);
-        });
-
-        void loadDirectMessagesAll(userId, route.id).then((allMessages) => {
-          if (isStaleSwitch()) return;
-          const fullFiltered = filterMessagesByClearedAt(allMessages, clearedAt);
-          if (fullFiltered.length <= filteredMessages.length) return;
-          setCachedChatMessages(cacheKey, allMessages);
-          applyMessagesPreservingScroll(fullFiltered);
-          deferEffectUpdate(() => {
-            void syncMessageReactions(fullFiltered);
-          });
         });
         return;
       }
@@ -1202,12 +1155,15 @@ export default function ChatAppClient() {
       const cacheKey = getGroupChatCacheKey(route.id);
       const cached = getCachedChatMessages(cacheKey);
       if (cached?.length) {
-        setMessages(filterMessagesByClearedAt(cached, clearedAt));
+        const cachedVisible = filterMessagesByClearedAt(cached, clearedAt);
+        setMessages(cachedVisible);
+        markThreadHistory(cacheKey, cached, cachedVisible);
         isInitialScrollRef.current = true;
         setSwitchingConversation(false);
       } else {
         setMessages([]);
         setMessageReactions({});
+        resetHistory({ hasOlder: false, oldestCreatedAt: null });
       }
 
       const group =
@@ -1267,20 +1223,10 @@ export default function ChatAppClient() {
       );
       setCachedChatMessages(cacheKey, loadedMessages);
       setMessages(filteredMessages);
+      markThreadHistory(cacheKey, loadedMessages, filteredMessages);
       isInitialScrollRef.current = true;
       deferEffectUpdate(() => {
         void syncMessageReactions(filteredMessages);
-      });
-
-      void loadGroupMessagesAll(route.id).then((allMessages) => {
-        if (isStaleSwitch()) return;
-        const fullFiltered = filterMessagesByClearedAt(allMessages, clearedAt);
-        if (fullFiltered.length <= filteredMessages.length) return;
-        setCachedChatMessages(cacheKey, allMessages);
-        applyMessagesPreservingScroll(fullFiltered);
-        deferEffectUpdate(() => {
-          void syncMessageReactions(fullFiltered);
-        });
       });
     } catch (error) {
       if (error instanceof Error) {
@@ -1705,111 +1651,71 @@ export default function ChatAppClient() {
     );
   }
 
-  async function sendMediaFile(
-    file: File,
-    caption = "",
+  function queueMediaFiles(
+    items: ChatMediaComposerItem[],
     replyOverride?: ChatMessage | null,
   ) {
     if (!userId || (!activeUserId && !activeGroupId)) {
       showAppToast("Open eerst een chatgesprek.");
       return;
     }
-    if (uploadingMedia) return;
     if (!canSendMessages) {
       showAppToast("Alleen beheerders kunnen berichten sturen in deze groep.");
       return;
     }
 
-    const mediaType = getChatMediaFileType(file);
+    const cacheKey = getActiveConversationCacheKey();
+    const target = activeGroupId
+      ? { groupId: activeGroupId }
+      : { receiverId: activeUserId };
+    const reply = replyOverride ?? replyingTo;
 
-    if (!mediaType) {
+    const queued = mediaUploads.enqueue(
+      items.map((item, index) => ({
+        file: item.file,
+        caption: item.caption,
+        replyTo: index === 0 ? reply : null,
+        cacheKey,
+        target,
+      })),
+    );
+
+    if (queued.length === 0) {
       showAppToast("Kies een foto of video");
       return;
     }
 
-    const reply = replyOverride ?? replyingTo;
-
-    const optimisticId = crypto.randomUUID();
-    const optimisticUrl = URL.createObjectURL(file);
-    const createdAt = new Date().toISOString();
-    const optimisticMessage: ChatMessage = {
-      id: optimisticId,
-      sender_id: userId,
-      receiver_id: activeUserId || null,
-      group_id: activeGroupId || null,
-      body: caption.trim() || null,
-      file_url: optimisticUrl,
-      file_type: mediaType,
-      created_at: createdAt,
-      read_at: null,
-      reply_to_body: reply ? getReplyText(reply) : null,
-      reply_to_file_type: reply?.file_type || null,
-      reply_to_sender_id: reply?.sender_id || null,
-    };
-
-    setMessages((current) => [...current, optimisticMessage]);
+    const last = queued[queued.length - 1];
     updateSidebarAfterMessage(
-      getMessagePreview(optimisticMessage, userId),
-      createdAt,
+      getMessagePreview(pendingUploadToMessage(last, userId), userId),
+      last.createdAt,
     );
     setReplyingTo(null);
-    setPendingMediaFile(null);
     forceScrollToBottom();
+  }
 
-    setUploadingMedia(true);
-
-    try {
-      const { url, fileType, storage, error: uploadError } = await uploadChatMedia(
-        userId,
-        file,
-      );
-
-      if (uploadError || !url || !fileType) {
-        setMessages((current) => current.filter((message) => message.id !== optimisticId));
-        URL.revokeObjectURL(optimisticUrl);
-        showAppToast(uploadError?.message || "Upload mislukt");
-        return;
-      }
-
-      const { data: inserted, error } = await insertChatMediaMessage({
-        userId,
-        fileUrl: url,
-        fileType,
-        caption,
-        groupId: activeGroupId || undefined,
-        receiverId: activeUserId || undefined,
-        replyTo: reply,
-        storage: storage ? toStorageMetadata(storage) : null,
-      });
-
-      if (error) {
-        setMessages((current) => current.filter((message) => message.id !== optimisticId));
-        URL.revokeObjectURL(optimisticUrl);
-        showAppToast(error.message || "Versturen mislukt");
-        return;
-      }
-
-      URL.revokeObjectURL(optimisticUrl);
-      const confirmedMessage: ChatMessage = {
-        ...optimisticMessage,
-        id: (inserted as { id: string } | null)?.id ?? optimisticId,
-        file_url: url,
-        file_type: fileType,
-      };
-      setMessages((current) =>
-        upsertMessage(
-          current.filter((message) => message.id !== optimisticId),
-          confirmedMessage,
-        ),
-      );
-      const mediaCacheKey = getActiveConversationCacheKey();
-      if (mediaCacheKey) {
-        removeCachedChatMessage(mediaCacheKey, optimisticId);
-        appendCachedChatMessage(mediaCacheKey, confirmedMessage);
-      }
-    } finally {
-      setUploadingMedia(false);
+  async function sendMediaFile(
+    file: File,
+    caption = "",
+    replyOverride?: ChatMessage | null,
+  ) {
+    if (!getChatMediaFileType(file)) {
+      showAppToast("Kies een foto of video");
+      return;
     }
+    queueMediaFiles([{ file, caption }], replyOverride);
+  }
+
+  function openMediaComposer(files: FileList | File[] | null | undefined) {
+    const { accepted, rejected } = splitChatMediaSelection(files);
+    if (rejected.length > 0) showAppToast(rejected[0]);
+    if (accepted.length === 0) return;
+    setAttachMenuOpen(false);
+    setMediaComposer({ key: crypto.randomUUID(), files: accepted });
+  }
+
+  function closeMediaComposer() {
+    setMediaComposer(null);
   }
 
   async function sendCoachVideoFeedback(
@@ -2121,15 +2027,55 @@ export default function ChatAppClient() {
   }
 
   function handleAttachFiles(files: FileList | null) {
-    const file = files?.[0];
-
-    if (!file) return;
-
-    setPendingMediaFile(file);
+    openMediaComposer(files);
 
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
+  }
+
+  function dragHasFiles(event: React.DragEvent<HTMLElement>) {
+    return Array.from(event.dataTransfer?.types ?? []).includes("Files");
+  }
+
+  function handleMediaDragEnter(event: React.DragEvent<HTMLElement>) {
+    if (!dragHasFiles(event) || !canSendMessages) return;
+    event.preventDefault();
+    mediaDragDepthRef.current += 1;
+    setMediaDragActive(true);
+  }
+
+  function handleMediaDragOver(event: React.DragEvent<HTMLElement>) {
+    if (!dragHasFiles(event) || !canSendMessages) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  }
+
+  function handleMediaDragLeave(event: React.DragEvent<HTMLElement>) {
+    if (!dragHasFiles(event)) return;
+    mediaDragDepthRef.current = Math.max(0, mediaDragDepthRef.current - 1);
+    if (mediaDragDepthRef.current === 0) setMediaDragActive(false);
+  }
+
+  function handleMediaDrop(event: React.DragEvent<HTMLElement>) {
+    if (!dragHasFiles(event)) return;
+    event.preventDefault();
+    mediaDragDepthRef.current = 0;
+    setMediaDragActive(false);
+    if (!canSendMessages) return;
+    openMediaComposer(event.dataTransfer.files);
+  }
+
+  function handleComposerPaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const pastedFiles = Array.from(event.clipboardData?.files ?? []).filter(
+      (file) => {
+        const type = getChatMediaFileType(file);
+        return type === "image" || type === "video";
+      },
+    );
+    if (pastedFiles.length === 0) return;
+    event.preventDefault();
+    openMediaComposer(pastedFiles);
   }
 
   function getEntryConversationTarget(entry: ChatListEntry) {
@@ -2332,6 +2278,7 @@ export default function ChatAppClient() {
   }
 
   function openMessageMenuFromElement(msg: ChatMessage, element: HTMLElement) {
+    if (mediaUploads.uploadsById.has(msg.id)) return;
     setMessageMenu({ message: msg, anchorRect: element.getBoundingClientRect() });
   }
 
@@ -2420,8 +2367,30 @@ export default function ChatAppClient() {
 
   function scrollToMessage(messageId: string) {
     setHighlightedMessageId(messageId);
-    const element = document.getElementById(`chat-message-${messageId}`);
-    element?.scrollIntoView({ behavior: "smooth", block: "center" });
+
+    async function reveal() {
+      if (!messagesLatestRef.current.some((item) => item.id === messageId)) {
+        await loadFullHistory();
+        const remote = await loadChatMessageById(messageId);
+        if (remote) {
+          const key = getActiveConversationCacheKey();
+          const clearedAt = getCurrentConversationSettings()?.cleared_at;
+          const merged = filterMessagesByClearedAt(
+            mergeMessagesById(messagesLatestRef.current, [remote]),
+            clearedAt,
+          );
+          if (key) setCachedChatMessages(key, merged);
+          setMessages(merged);
+        }
+      }
+
+      window.requestAnimationFrame(() => {
+        const element = document.getElementById(`chat-message-${messageId}`);
+        element?.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+    }
+
+    void reveal();
 
     window.setTimeout(() => {
       setHighlightedMessageId("");
@@ -2845,11 +2814,6 @@ export default function ChatAppClient() {
     activeGroup?.name || activeContact?.full_name || "Chat";
   const profileLink = activeUserId ? `/profile/${activeUserId}` : "";
 
-  function isOutgoingMessageRead(msg: ChatMessage) {
-    if (msg.read_at) return true;
-    if (!activeUserId || activeGroupId) return false;
-    return isMessageReadByPeer(msg.created_at, peerLastReadAt);
-  }
   const currentConversationSettings = getCurrentConversationSettings();
   const canSendMessages = useMemo(() => {
     if (!activeUserId && !activeGroupId) return false;
@@ -2871,7 +2835,29 @@ export default function ChatAppClient() {
     return `${names.slice(0, 2).join(", ")}, +${names.length - 2}`;
   }, [groupMemberNames]);
 
-  const visibleMessages = messages;
+  const activeConversationCacheKey = getActiveConversationCacheKey();
+
+  useEffect(() => {
+    activeCacheKeyRef.current = activeConversationCacheKey;
+  }, [activeConversationCacheKey]);
+
+  const visibleMessages = useMemo(() => {
+    const pending = mediaUploads.uploads.filter(
+      (upload) => upload.cacheKey === activeConversationCacheKey,
+    );
+    if (pending.length === 0 || !userId) return messages;
+    return [
+      ...messages,
+      ...pending.map((upload) => pendingUploadToMessage(upload, userId)),
+    ];
+  }, [messages, mediaUploads.uploads, activeConversationCacheKey, userId]);
+
+  const pendingUploadCount = mediaUploads.uploads.length;
+  useLayoutEffect(() => {
+    if (pendingUploadCount > 0 && shouldStickToBottomRef.current) {
+      scrollToBottomInstant();
+    }
+  }, [pendingUploadCount]);
 
   const pinnedMessage = useMemo(() => {
     const pinnedId = currentConversationSettings?.pinned_message_id;
@@ -3127,6 +3113,9 @@ export default function ChatAppClient() {
 
             if (incoming.sender_id !== userId) {
               scheduleActiveMarkReadRef.current();
+              if (!shouldStickToBottomRef.current) {
+                setUnseenIncomingCount((current) => current + 1);
+              }
             }
           }
 
@@ -3271,7 +3260,7 @@ export default function ChatAppClient() {
                 <div className="flex min-w-0 items-center gap-2.5">
                   <Link
                     href="/dashboard"
-                    className="chat-home-btn app-focus-ring shrink-0"
+                    className="chat-home-btn app-focus-ring hidden shrink-0 md:inline-flex"
                     aria-label="Home"
                     title="Home"
                   >
@@ -3317,12 +3306,12 @@ export default function ChatAppClient() {
                               type="button"
                               onClick={() => {
                                 setNewChatMenuOpen(false);
-                                setBroadcastOpen(true);
+                                setCoachFormOpen(true);
                               }}
                               className="chat-menu-item"
                             >
-                              <Megaphone className="h-4 w-4" />
-                              Broadcast
+                              <ClipboardList className="h-4 w-4" />
+                              Formulier
                             </button>
                           </div>
                         </>
@@ -3332,40 +3321,68 @@ export default function ChatAppClient() {
                 </div>
               </div>
 
-              <ChatSearchField
-                value={searchQuery}
-                onChange={setSearchQuery}
-                placeholder="Zoek op naam of bericht"
-              />
+              {listSearchExpanded ? (
+                <div className="flex min-w-0 items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <ChatSearchField
+                      value={searchQuery}
+                      onChange={setSearchQuery}
+                      placeholder="Zoek op naam of bericht"
+                      autoFocus
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setListSearchExpanded(false);
+                      setSearchQuery("");
+                    }}
+                    className="chat-bare-icon-btn app-focus-ring shrink-0"
+                    aria-label="Zoeken sluiten"
+                  >
+                    <X className="h-5 w-5" aria-hidden="true" />
+                  </button>
+                </div>
+              ) : null}
 
               {searchQuery.trim().length < 2 ? (
-                <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-0.5 scrollbar-none">
-                <button
-                  type="button"
-                  onClick={() => setListFilter("all")}
-                  aria-pressed={listFilter === "all"}
-                  className={`app-focus-ring inline-flex min-h-11 shrink-0 items-center rounded-full px-4 text-xs font-semibold transition md:min-h-9 md:px-3.5 ${
-                    listFilter === "all"
-                      ? "bg-app-accent text-white"
-                      : "bg-app-surface-muted text-app-muted hover:bg-app-surface-hover"
-                  }`}
-                >
-                  Alle
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setListFilter("unread")}
-                  aria-pressed={listFilter === "unread"}
-                  className={`app-focus-ring inline-flex min-h-11 shrink-0 items-center rounded-full px-4 text-xs font-semibold transition md:min-h-9 md:px-3.5 ${
-                    listFilter === "unread"
-                      ? "bg-app-accent text-white"
-                      : "bg-app-surface-muted text-app-muted hover:bg-app-surface-hover"
-                  }`}
-                >
-                  Ongelezen
-                </button>
-              </div>
-            ) : null}
+                <div className="-mx-1 flex items-center gap-2 overflow-x-auto px-1 pb-0.5 scrollbar-none">
+                  {!listSearchExpanded ? (
+                    <button
+                      type="button"
+                      onClick={() => setListSearchExpanded(true)}
+                      className="app-focus-ring inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-app-surface-muted text-app-muted transition hover:bg-app-surface-hover hover:text-app-text md:h-9 md:w-9"
+                      aria-label="Zoeken"
+                    >
+                      <Search className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => setListFilter("all")}
+                    aria-pressed={listFilter === "all"}
+                    className={`app-focus-ring inline-flex min-h-11 shrink-0 items-center rounded-full px-4 text-xs font-semibold transition md:min-h-9 md:px-3.5 ${
+                      listFilter === "all"
+                        ? "bg-app-accent text-white"
+                        : "bg-app-surface-muted text-app-muted hover:bg-app-surface-hover"
+                    }`}
+                  >
+                    Alle
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setListFilter("unread")}
+                    aria-pressed={listFilter === "unread"}
+                    className={`app-focus-ring inline-flex min-h-11 shrink-0 items-center rounded-full px-4 text-xs font-semibold transition md:min-h-9 md:px-3.5 ${
+                      listFilter === "unread"
+                        ? "bg-app-accent text-white"
+                        : "bg-app-surface-muted text-app-muted hover:bg-app-surface-hover"
+                    }`}
+                  >
+                    Ongelezen
+                  </button>
+                </div>
+              ) : null}
             </div>
           </div>
 
@@ -3610,16 +3627,8 @@ export default function ChatAppClient() {
                   <button
                     type="button"
                     onClick={() => openGroupInfo(activeGroupId)}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    className="flex min-w-0 flex-1 items-center text-left"
                   >
-                    <ChatAvatar
-                      name={activeGroup?.name}
-                      imageUrl={activeGroup?.avatar_url}
-                      className="h-8 w-8"
-                      fallbackClassName="bg-app-surface-elevated text-white"
-                    >
-                      <Users className="h-4 w-4" />
-                    </ChatAvatar>
                     <div className="min-w-0 flex-1">
                       <h2 className="chat-conversation-title truncate font-semibold text-app-text">
                         {conversationTitle}
@@ -3633,13 +3642,8 @@ export default function ChatAppClient() {
                   <Link
                     href={profileLink}
                     onClick={() => saveChatReturnRoute(`/chat/${activeUserId}`)}
-                    className="flex min-w-0 flex-1 items-center gap-2"
+                    className="flex min-w-0 flex-1 items-center"
                   >
-                    <ChatAvatar
-                      name={activeContact?.full_name}
-                      imageUrl={activeContact?.avatar_url}
-                      className="h-8 w-8"
-                    />
                     <div className="min-w-0">
                       <h2 className="chat-conversation-title truncate font-semibold text-app-text">
                         {conversationTitle}
@@ -3673,7 +3677,10 @@ export default function ChatAppClient() {
                   onClear={() => void handleClearConversation()}
                   onDelete={() => void handleDeleteConversation()}
                   onReport={handleReportConversation}
-                  onSearch={() => setMessageSearchOpen(true)}
+                  onSearch={() => {
+                    setMessageSearchOpen(true);
+                    void loadFullHistory();
+                  }}
                   showAiAssistant={Boolean(activeUserId && !activeGroupId)}
                   onAiAssistant={() => setMessage("/ai")}
                   onBlock={
@@ -3748,6 +3755,40 @@ export default function ChatAppClient() {
               )}
 
               <div
+                className="relative flex min-h-0 flex-1 flex-col"
+                onDragEnter={handleMediaDragEnter}
+                onDragOver={handleMediaDragOver}
+                onDragLeave={handleMediaDragLeave}
+                onDrop={handleMediaDrop}
+              >
+              {mediaDragActive ? (
+                <div className="chat-drop-overlay" aria-hidden="true">
+                  <div className="chat-drop-overlay__card">
+                    <ImagePlus className="h-7 w-7" />
+                    <p>Laat los om foto&apos;s of video&apos;s te sturen</p>
+                  </div>
+                </div>
+              ) : null}
+              {showJumpToBottom || unseenIncomingCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={jumpToBottom}
+                  className="chat-jump-bottom"
+                  aria-label={
+                    unseenIncomingCount > 0
+                      ? `${unseenIncomingCount} nieuwe berichten, naar beneden`
+                      : "Naar laatste bericht"
+                  }
+                >
+                  <ChevronDown className="h-5 w-5" />
+                  {unseenIncomingCount > 0 ? (
+                    <span className="chat-jump-bottom__badge">
+                      {unseenIncomingCount > 99 ? "99+" : unseenIncomingCount}
+                    </span>
+                  ) : null}
+                </button>
+              ) : null}
+              <div
                 ref={messagesContainerRef}
                 data-chat-scroll="true"
                 onScroll={handleMessagesScroll}
@@ -3760,6 +3801,12 @@ export default function ChatAppClient() {
                 {switchingConversation && messages.length === 0 && (
                   <p className="text-sm text-app-muted">Chat laden...</p>
                 )}
+
+                {loadingOlderMessages ? (
+                  <p className="mb-3 text-center text-xs text-app-muted">
+                    Oudere berichten laden…
+                  </p>
+                ) : null}
 
                 {visibleMessages.map((msg, index) => {
                   const isMine = msg.sender_id === userId;
@@ -3780,7 +3827,11 @@ export default function ChatAppClient() {
                   const pollMessage = parsePollMessage(msg.body);
                   const aiAssistantMessage = parseAiAssistantMessage(msg.body);
                   const inlineTimestamp = shouldUseInlineTimestamp(msg, exerciseVideo);
-                  const showReadReceipt = isMine && !activeGroupId;
+                  const pendingUpload = mediaUploads.uploadsById.get(msg.id);
+                  const isMediaBubble =
+                    Boolean(msg.file_url) &&
+                    (msg.file_type === "image" || msg.file_type === "video") &&
+                    !exerciseVideo;
                   const mediaOverlayMeta =
                     showTimestamp &&
                     inlineTimestamp &&
@@ -3791,11 +3842,17 @@ export default function ChatAppClient() {
                       <ChatBubbleMeta
                         time={formatMessageTime(msg.created_at)}
                         isMine={isMine}
-                        isRead={isOutgoingMessageRead(msg)}
-                        showReadReceipt={showReadReceipt}
+                        pending={Boolean(pendingUpload)}
                         overlay
                       />
                     ) : null;
+                  const pendingMediaOverlay = pendingUpload ? (
+                    <ChatPendingMediaOverlay
+                      upload={pendingUpload}
+                      onCancel={() => mediaUploads.cancel(pendingUpload.localId)}
+                      onRetry={() => mediaUploads.retry(pendingUpload.localId)}
+                    />
+                  ) : null;
                   const highlightSearchMatch =
                     Boolean(searchHighlightQuery) &&
                     messageMatchesQuery(msg, searchHighlightQuery);
@@ -3816,15 +3873,6 @@ export default function ChatAppClient() {
                         />
                         <p className="mt-1 text-center text-[11px] text-app-subtle">
                           {formatMessageTime(msg.created_at)}
-                          {isMine && activeUserId && !activeGroupId ? (
-                            <span className="ml-1 inline-flex align-middle">
-                              {isOutgoingMessageRead(msg) ? (
-                                <CheckCheck className="h-3.5 w-3.5" />
-                              ) : (
-                                <Check className="h-3.5 w-3.5" />
-                              )}
-                            </span>
-                          ) : null}
                         </p>
                       </div>
                     );
@@ -3862,7 +3910,7 @@ export default function ChatAppClient() {
                           onSwipeStart={cancelMessageLongPress}
                         >
                           <div
-                            className={`flex w-full flex-col ${
+                            className={`flex w-fit max-w-full flex-col ${
                               isMine ? "items-end" : "items-start"
                             }`}
                           >
@@ -3877,7 +3925,7 @@ export default function ChatAppClient() {
                                 isMine
                                   ? "chat-bubble-own"
                                   : "chat-bubble-other"
-                              } ${bubbleRadiusClass}`}
+                              } ${isMediaBubble ? "chat-bubble--media" : ""} ${bubbleRadiusClass}`}
                               onTouchStart={(event) =>
                                 startMessageLongPress(msg, event)
                               }
@@ -3898,7 +3946,7 @@ export default function ChatAppClient() {
                           />
                           {msg.reply_to_body && (
                             <div
-                              className={`mb-2 rounded-xl border-l-4 px-3 py-2 ${
+                              className={`chat-bubble-reply mb-2 rounded-xl border-l-4 px-3 py-2 ${
                                 isMine
                                   ? "border-white/70 bg-white/10"
                                   : "border-app-border bg-app-surface-muted"
@@ -3922,9 +3970,9 @@ export default function ChatAppClient() {
                           )}
 
                           {msg.file_url && msg.file_type === "image" && (
-                            <div className="chat-bubble-media mb-2">
+                            <div className="chat-bubble-media">
                               <img
-                                src={msg.file_url}
+                                src={resolveChatMediaSrc(msg.file_url)}
                                 alt="Gedeelde foto"
                                 loading="lazy"
                                 decoding="async"
@@ -3933,6 +3981,7 @@ export default function ChatAppClient() {
                                 onClick={(event) => event.stopPropagation()}
                                 className="max-h-72 w-full object-cover"
                               />
+                              {pendingMediaOverlay}
                               {mediaOverlayMeta}
                             </div>
                           )}
@@ -3956,7 +4005,7 @@ export default function ChatAppClient() {
                           {msg.file_url && msg.file_type === "video" &&
                             !exerciseVideo &&
                             (isCoachLikeRole(userRole) && !isMine ? (
-                              <div className="chat-bubble-media mb-2">
+                              <div className="chat-bubble-media">
                                 <button
                                   type="button"
                                   onClick={(event) => {
@@ -3970,9 +4019,10 @@ export default function ChatAppClient() {
                                   className="relative block w-full overflow-hidden rounded-[16px] text-left"
                                 >
                                   <video
-                                    src={msg.file_url}
+                                    src={withVideoPosterFrame(msg.file_url)}
                                     preload="metadata"
                                     playsInline
+                                    muted
                                     onLoadedData={handleMediaLoaded}
                                     className="max-h-72 w-full object-cover"
                                   />
@@ -3983,13 +4033,15 @@ export default function ChatAppClient() {
                                 {mediaOverlayMeta}
                               </div>
                             ) : (
-                              <div className="chat-bubble-media mb-2">
+                              <div className="chat-bubble-media">
                                 <ChatPlainVideoMessage
                                   videoUrl={msg.file_url}
                                   title="Video"
                                   onMediaLoaded={handleMediaLoaded}
                                   embedded
+                                  interactive={!pendingUpload}
                                 />
+                                {pendingMediaOverlay}
                                 {mediaOverlayMeta}
                               </div>
                             ))}
@@ -4007,8 +4059,6 @@ export default function ChatAppClient() {
                                   <ChatBubbleMeta
                                     time={formatMessageTime(msg.created_at)}
                                     isMine={isMine}
-                                    isRead={isOutgoingMessageRead(msg)}
-                                    showReadReceipt={showReadReceipt}
                                   />
                                 </div>
                               ) : null}
@@ -4054,8 +4104,7 @@ export default function ChatAppClient() {
                                 <ChatBubbleMeta
                                   time={formatMessageTime(msg.created_at)}
                                   isMine={isMine}
-                                  isRead={isOutgoingMessageRead(msg)}
-                                  showReadReceipt={showReadReceipt}
+                                  pending={Boolean(pendingUpload)}
                                 />
                               </div>
                             ) : highlightSearchMatch ? (
@@ -4078,7 +4127,7 @@ export default function ChatAppClient() {
 
                             {showTimestamp && !inlineTimestamp ? (
                               <div
-                                className={`mt-0.5 flex items-center gap-1 px-1 ${
+                                className={`mt-0.5 flex items-center px-1 ${
                                   isMine
                                     ? "justify-end text-app-subtle"
                                     : "justify-start text-app-subtle"
@@ -4087,13 +4136,6 @@ export default function ChatAppClient() {
                                 <span className="text-[10px] tabular-nums">
                                   {formatMessageTime(msg.created_at)}
                                 </span>
-                                {isMine &&
-                                  !activeGroupId &&
-                                  (isOutgoingMessageRead(msg) ? (
-                                    <CheckCheck className="h-3 w-3" />
-                                  ) : (
-                                    <Check className="h-3 w-3" />
-                                  ))}
                               </div>
                             ) : null}
 
@@ -4119,8 +4161,15 @@ export default function ChatAppClient() {
                 })}
                 <div ref={messagesEndRef} />
               </div>
+              </div>
 
-              <div className="chat-compose-stack shrink-0">
+              <div
+                className="chat-compose-stack shrink-0"
+                onDragEnter={handleMediaDragEnter}
+                onDragOver={handleMediaDragOver}
+                onDragLeave={handleMediaDragLeave}
+                onDrop={handleMediaDrop}
+              >
               {typingIndicator ? (
                 <p className="shrink-0 px-4 py-1 text-xs text-app-muted">
                   {typingIndicator.userName} typt...
@@ -4157,6 +4206,7 @@ export default function ChatAppClient() {
                     ref={fileInputRef}
                     type="file"
                     accept="image/*,video/*"
+                    multiple
                     onChange={(event) => handleAttachFiles(event.target.files)}
                     className="hidden"
                   />
@@ -4166,7 +4216,7 @@ export default function ChatAppClient() {
                       <button
                         type="button"
                         onClick={() => setAttachMenuOpen((current) => !current)}
-                        disabled={!canSendMessages || uploadingMedia}
+                        disabled={!canSendMessages}
                         className={`chat-compose-icon-btn ${COMPOSE_HIT_AREA_CLASS} disabled:cursor-not-allowed disabled:opacity-40`}
                         aria-label="Bijlage toevoegen"
                         aria-expanded={attachMenuOpen}
@@ -4189,9 +4239,25 @@ export default function ChatAppClient() {
                                 setAttachMenuOpen(false);
                                 fileInputRef.current?.click();
                               }}
-                              className="chat-menu-item"
+                              className="chat-menu-item chat-attach-item"
                             >
-                              Foto of video
+                              <span className="chat-attach-item__icon chat-attach-item__icon--gallery">
+                                <ImageIcon className="h-4 w-4" />
+                              </span>
+                              Foto&apos;s &amp; video&apos;s
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAttachMenuOpen(false);
+                                setMediaCaptureOpen(true);
+                              }}
+                              className="chat-menu-item chat-attach-item"
+                            >
+                              <span className="chat-attach-item__icon chat-attach-item__icon--camera">
+                                <Camera className="h-4 w-4" />
+                              </span>
+                              Camera
                             </button>
                             {activeGroupId && (
                               <button
@@ -4200,8 +4266,11 @@ export default function ChatAppClient() {
                                   setAttachMenuOpen(false);
                                   setPollCreateOpen(true);
                                 }}
-                                className="chat-menu-item"
+                                className="chat-menu-item chat-attach-item"
                               >
+                                <span className="chat-attach-item__icon chat-attach-item__icon--poll">
+                                  <BarChart3 className="h-4 w-4" />
+                                </span>
                                 Poll
                               </button>
                             )}
@@ -4321,10 +4390,9 @@ export default function ChatAppClient() {
                         sendMessage();
                       }
                     }}
+                    onPaste={handleComposerPaste}
                     placeholder={
-                      uploadingMedia
-                        ? "Media uploaden..."
-                        : programPanelOpen
+                      programPanelOpen
                           ? "Programma geopend..."
                           : bwPanelOpen
                             ? "BW geopend..."
@@ -4346,7 +4414,7 @@ export default function ChatAppClient() {
                                   ? "Agenda geopend..."
                                 : ""
                     }
-                    disabled={!canSendMessages || uploadingMedia}
+                    disabled={!canSendMessages}
                     className="chat-message-input disabled:opacity-60"
                   />
                     </div>
@@ -4356,7 +4424,7 @@ export default function ChatAppClient() {
                     <button
                       type="button"
                       onClick={() => setMediaCaptureOpen(true)}
-                      disabled={!canSendMessages || uploadingMedia}
+                      disabled={!canSendMessages}
                       className={`chat-compose-icon-btn ${COMPOSE_HIT_AREA_CLASS} disabled:cursor-not-allowed disabled:opacity-40 md:hidden`}
                       aria-label="Camera openen"
                     >
@@ -4368,7 +4436,6 @@ export default function ChatAppClient() {
                         type="button"
                         onMouseDown={(event) => event.preventDefault()}
                         onClick={sendMessage}
-                        disabled={uploadingMedia}
                         className={`chat-send-btn ${COMPOSE_HIT_AREA_CLASS} flex h-8 w-8 shrink-0 items-center justify-center disabled:cursor-not-allowed disabled:opacity-40`}
                         aria-label="Verstuur bericht"
                       >
@@ -4545,17 +4612,18 @@ export default function ChatAppClient() {
         onCapture={(file, caption) => {
           void sendMediaFile(file, caption);
         }}
+        onGalleryFiles={openMediaComposer}
       />
 
-      <ChatMediaComposer
-        open={Boolean(pendingMediaFile)}
-        file={pendingMediaFile}
-        uploading={uploadingMedia}
-        onClose={() => setPendingMediaFile(null)}
-        onSend={(file, caption) => {
-          void sendMediaFile(file, caption);
-        }}
-      />
+      {mediaComposer ? (
+        <ChatMediaComposer
+          key={mediaComposer.key}
+          open
+          files={mediaComposer.files}
+          onClose={closeMediaComposer}
+          onSend={(items) => queueMediaFiles(items)}
+        />
+      ) : null}
 
       <ChatListMenuSheet
         open={Boolean(listMenuEntry)}
@@ -4629,10 +4697,13 @@ export default function ChatAppClient() {
         />
       )}
 
-      {broadcastOpen && userId ? (
-        <ChatBroadcastModal
+      {coachFormOpen && userId ? (
+        <ChatCoachFormModal
           coachId={userId}
-          onClose={() => setBroadcastOpen(false)}
+          onClose={() => setCoachFormOpen(false)}
+          onPublished={(count) =>
+            showAppToast(`Formulier verstuurd naar ${count} atleten.`)
+          }
         />
       ) : null}
 

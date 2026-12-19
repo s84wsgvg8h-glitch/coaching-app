@@ -31,7 +31,19 @@ In Xcode:
 2. **General** → Display Name: `Limitless Coaching`
 3. Version / Build: bijv. `1.0` / `1` (verhoog build bij elke upload)
 
-Privacy strings staan in `ios/App/App/Info.plist` (camera, microfoon, fotobibliotheek, background push).
+Privacy strings staan in `ios/App/App/Info.plist` (camera, microfoon, fotobibliotheek, Apple Health, background push).
+
+## Apple Health (stappen)
+
+Stappen-sync gebruikt `@capgo/capacitor-health` → HealthKit.
+
+1. In Xcode → Target **App** → **Signing & Capabilities** → **+ Capability** → **HealthKit** (entitlement staat al in `App.entitlements`)
+2. Apple Developer → App ID `app.limitlesscoaching` → enable **HealthKit**
+3. Nieuw native build/TestFlight upload na plugin-toevoeging (`npx cap sync ios`)
+4. Atleet: **Profiel → Voorkeuren → Apple Health → Koppel Apple Health** (alleen in de iPhone-app)
+5. Coach ziet stappen (read-only) op **Profiel atleet → Atleetgegevens**
+
+Web/Safari kan Apple Health **niet** koppelen; de UI legt dat uit.
 
 ## Universal Links
 
@@ -137,7 +149,7 @@ Handmatig in Xcode:
 5. Wacht op processing (~5–15 min)
 6. **Internal Testing** → testers toevoegen
 
-**Laatste upload (lokaal):** versie **1.0**, build **4**, `server.url` = `https://limitlesscoaching.app`
+**Laatste upload (lokaal):** versie **1.1**, build **7** (Apple Health / HealthKit), `server.url` = `https://limitlesscoaching.app`
 
 ## Na web-wijzigingen
 

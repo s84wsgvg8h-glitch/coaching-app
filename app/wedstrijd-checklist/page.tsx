@@ -2,40 +2,32 @@
 
 import { useEffect } from "react";
 import AppShell from "@/components/AppShell";
+import { useAuth } from "@/components/AuthProvider";
 import { PageContainer, Panel } from "@/components/ui/design-system";
 import { isCoachLikeRole } from "@/lib/authRoles";
-import { supabase } from "@/lib/supabaseClient";
 
 export default function CompetitionChecklistPage() {
+  const { userId, role, loading } = useAuth();
+
   useEffect(() => {
     document.title = "Wedstrijd checklist";
+  }, []);
 
-    async function load() {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+  useEffect(() => {
+    if (loading) return;
 
-      if (!user) {
-        window.location.href = "/login";
-        return;
-      }
-
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", user.id)
-        .single();
-
-      if (isCoachLikeRole(profile?.role)) {
-        window.location.href = "/profile?section=settings";
-        return;
-      }
-
-      window.location.href = "/meet-week";
+    if (!userId) {
+      window.location.href = "/login";
+      return;
     }
 
-    void load();
-  }, []);
+    if (isCoachLikeRole(role)) {
+      window.location.href = "/profile?section=settings";
+      return;
+    }
+
+    window.location.href = "/meet-week";
+  }, [loading, role, userId]);
 
   return (
     <AppShell>
@@ -47,4 +39,3 @@ export default function CompetitionChecklistPage() {
     </AppShell>
   );
 }
-

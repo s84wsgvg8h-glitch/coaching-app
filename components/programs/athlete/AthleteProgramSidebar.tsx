@@ -1,6 +1,6 @@
 "use client";
 
-import { Calendar, ChevronDown, ChevronRight, Plus, StickyNote } from "lucide-react";
+import { Calendar, ChevronDown, ChevronRight, StickyNote } from "lucide-react";
 import ProgramNavSidebarRail from "@/components/programs/ProgramNavSidebarRail";
 import { formatProgramDayTitle } from "@/lib/programWeek/weekdayFromTitle";
 
@@ -119,16 +119,12 @@ export function AthleteProgramDayHeader({
   hasNote = false,
   notesOpen = false,
   onToggleNotes,
-  onAddExercise,
-  showAddExercise = false,
 }: {
   title: string;
   dateLabel: string;
   hasNote?: boolean;
   notesOpen?: boolean;
   onToggleNotes?: () => void;
-  onAddExercise?: () => void;
-  showAddExercise?: boolean;
 }) {
   return (
     <div className="athlete-program-day-header">
@@ -139,17 +135,6 @@ export function AthleteProgramDayHeader({
         <p className="text-[12px] text-app-muted">{dateLabel}</p>
       </div>
       <div className="athlete-program-day-header-actions">
-        {showAddExercise && onAddExercise ? (
-          <button
-            type="button"
-            onClick={onAddExercise}
-            aria-label="Extra oefening toevoegen"
-            title="Extra oefening"
-            className="athlete-program-note-icon athlete-program-add-icon"
-          >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-          </button>
-        ) : null}
         {onToggleNotes ? (
           <button
             type="button"

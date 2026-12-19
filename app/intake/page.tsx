@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useAuth } from "@/components/AuthProvider";
 import { supabase } from "@/lib/supabaseClient";
 import {
   loadAthleteIntakeResponse,
@@ -13,6 +14,12 @@ import OnboardingProgress from "@/components/OnboardingProgress";
 import { trackEvent } from "@/lib/analytics";
 
 export default function IntakePage() {
+  const {
+    userId: authUserId,
+    role: authRole,
+    profile: authProfile,
+    loading: authLoading,
+  } = useAuth();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [userId, setUserId] = useState("");
@@ -27,42 +34,34 @@ export default function IntakePage() {
   }, []);
 
   useEffect(() => {
-    async function load() {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+    if (authLoading) return;
 
-      if (!user) {
+    async function load() {
+      if (!authUserId) {
         window.location.href = "/login";
         return;
       }
 
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("role, intake_completed_at, full_name")
-        .eq("id", user.id)
-        .single();
-
-      if (profile?.role === "pending") {
+      if (authRole === "pending") {
         window.location.href = "/pending-approval";
         return;
       }
 
-      if (profile?.role !== "atleet") {
+      if (authRole !== "atleet") {
         window.location.href = "/dashboard";
         return;
       }
 
-      if (profile.intake_completed_at) {
+      if (authProfile?.intake_completed_at) {
         window.location.href = "/dashboard";
         return;
       }
 
-      setUserId(user.id);
+      setUserId(authUserId);
 
       const [template, response] = await Promise.all([
         loadIntakeTemplate(),
-        loadAthleteIntakeResponse(user.id),
+        loadAthleteIntakeResponse(authUserId),
       ]);
 
       setFields(template.fields);
@@ -71,8 +70,8 @@ export default function IntakePage() {
         ...(response?.answers || {}),
       };
 
-      if (!initialAnswers.name && profile.full_name) {
-        initialAnswers.name = profile.full_name;
+      if (!initialAnswers.name && authProfile?.full_name) {
+        initialAnswers.name = authProfile.full_name;
       }
 
       setAnswers(initialAnswers);
@@ -80,7 +79,13 @@ export default function IntakePage() {
     }
 
     void load();
-  }, []);
+  }, [
+    authLoading,
+    authProfile?.full_name,
+    authProfile?.intake_completed_at,
+    authRole,
+    authUserId,
+  ]);
 
   const sortedFields = useMemo(
     () => [...fields].sort((a, b) => a.order - b.order),

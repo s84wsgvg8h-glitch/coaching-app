@@ -1,7 +1,7 @@
 import { supabase } from "@/lib/supabaseClient";
 import type { AthleteFillScore } from "@/lib/athleteFillScore";
 import { loadFillScoresForAthletes } from "@/lib/athleteFillScoreLoader";
-import { loadAthleteIntakeResponse } from "@/lib/intakeForm";
+import { loadAthleteIntakeResponsesBatch } from "@/lib/intakeForm";
 import {
   applyAthleteScope,
   loadCoachOrgContext,
@@ -73,18 +73,13 @@ export async function loadCoachAthleteOverview(
 
   const intakeByAthlete = new Map<string, number | null>();
   if (missingBwIds.length > 0) {
-    const intakeRows = await Promise.all(
-      missingBwIds.map(async (athleteId) => ({
-        athleteId,
-        intake: await loadAthleteIntakeResponse(athleteId),
-      })),
-    );
+    const intakeMap = await loadAthleteIntakeResponsesBatch(missingBwIds);
 
-    for (const entry of intakeRows) {
-      const bwRaw = entry.intake?.answers?.bodyweight;
+    for (const [athleteId, intake] of intakeMap) {
+      const bwRaw = intake.answers?.bodyweight;
       const parsed = bwRaw !== undefined && bwRaw !== "" ? Number(bwRaw) : null;
       intakeByAthlete.set(
-        entry.athleteId,
+        athleteId,
         Number.isFinite(parsed) ? parsed : null,
       );
     }
@@ -149,18 +144,13 @@ export async function enrichCoachAthleteOverviewRows(
 
   const intakeByAthlete = new Map<string, number | null>();
   if (missingBwIds.length > 0) {
-    const intakeRows = await Promise.all(
-      missingBwIds.map(async (athleteId) => ({
-        athleteId,
-        intake: await loadAthleteIntakeResponse(athleteId),
-      })),
-    );
+    const intakeMap = await loadAthleteIntakeResponsesBatch(missingBwIds);
 
-    for (const entry of intakeRows) {
-      const bwRaw = entry.intake?.answers?.bodyweight;
+    for (const [athleteId, intake] of intakeMap) {
+      const bwRaw = intake.answers?.bodyweight;
       const parsed = bwRaw !== undefined && bwRaw !== "" ? Number(bwRaw) : null;
       intakeByAthlete.set(
-        entry.athleteId,
+        athleteId,
         Number.isFinite(parsed) ? parsed : null,
       );
     }

@@ -4,7 +4,7 @@ type AthleteRouteLoadingShellProps = {
   children: ReactNode;
   /** Hide bottom nav skeleton (e.g. chat detail) */
   hideBottomNav?: boolean;
-  /** Hide top bar skeleton (e.g. leaderboard) */
+  /** Hide top bar skeleton for specific routes */
   hideMobileTopBar?: boolean;
 };
 
@@ -35,8 +35,8 @@ export default function AthleteRouteLoadingShell({
       <div className="mobile-page-shell__body app-page-content px-2">{children}</div>
       {!hideBottomNav ? (
         <nav className="athlete-mobile-tab-bar athlete-route-loading-tabbar" aria-hidden="true">
-          <div className="grid grid-cols-3">
-            {Array.from({ length: 3 }).map((_, index) => (
+          <div className="grid grid-cols-4">
+            {Array.from({ length: 4 }).map((_, index) => (
               <div key={index} className="athlete-route-loading-tab">
                 <div className="athlete-route-loading-bar athlete-route-loading-bar--tab-icon" />
                 <div className="athlete-route-loading-bar athlete-route-loading-bar--tab-label" />

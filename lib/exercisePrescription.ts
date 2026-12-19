@@ -33,6 +33,19 @@ export function getPrescribedKgFromExercise(exercise: {
   return load.replace(/kg/gi, "").trim();
 }
 
+/** Planned set count from program exercise `sets` field (e.g. "3", "3-4"). */
+export function getProgramExerciseSetCount(exercise: {
+  sets?: string | null;
+}) {
+  const rawSets = (exercise.sets || "").trim();
+  const match = rawSets.match(/\d+/);
+  if (!match) return 1;
+  const count = Number(match[0]);
+  if (!Number.isFinite(count) || count < 1) return 1;
+  if (count > 20) return 20;
+  return count;
+}
+
 export function classifySbdLift(exerciseName: string): SbdLiftKey | null {
   const name = exerciseName.toLowerCase();
   if (
