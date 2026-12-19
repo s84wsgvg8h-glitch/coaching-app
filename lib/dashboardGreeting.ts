@@ -1,7 +1,6 @@
-export function getDashboardGreeting(date = new Date()) {
-  const hour = date.getHours();
-  // Morning no longer prefixes the dashboard heading. Afternoon and evening still do.
-  if (hour < 12) return "";
+export function getDashboardGreeting() {
+  const hour = new Date().getHours();
+  if (hour < 12) return "Goedemorgen";
   if (hour < 18) return "Goedemiddag";
   return "Goedenavond";
 }

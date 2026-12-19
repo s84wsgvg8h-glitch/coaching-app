@@ -15,7 +15,7 @@ export default function CoachCockpitHeader({
   return (
     <header className="dashboard-search-greeting">
       <h1 className="dashboard-search-greeting-title">
-        {formatDashboardGreetingTitle(fullName)}
+        {getDashboardGreeting()}, {dashboardFirstName(fullName)} 👋
       </h1>
     </header>
   );
